@@ -15,7 +15,7 @@ const FILTERS_JSON = JSON.stringify({
 	explanation: "Properties in Austin",
 });
 
-function anthropicOk(model = "claude-3-haiku-20240307") {
+function anthropicOk(model = "claude-haiku-5-5") {
 	return new Response(
 		JSON.stringify({ content: [{ type: "text", text: FILTERS_JSON }], model }),
 		{ status: 200 },
@@ -56,7 +56,7 @@ describe("parseNaturalLanguageQuery provider reporting", () => {
 		const result = await parseNaturalLanguageQuery("q", "sk-ant", "xai-key");
 
 		expect(result.provider).toBe("anthropic");
-		expect(result.model).toBe("claude-3-haiku-20240307");
+		expect(result.model).toBe("claude-haiku-5-5");
 		expect(result.filters.whereClause).toEqual({
 			city: { contains: "Austin" },
 		});
@@ -93,6 +93,64 @@ describe("parseNaturalLanguageQuery provider reporting", () => {
 		const result = await parseNaturalLanguageQuery("q", "sk-ant", "xai-key");
 
 		expect(result.model).toBe("grok-4.3");
+	});
+
+	// Each of these went straight to a 503 under the old status allow-list,
+	// with a funded Grok key unused. The 404 is what a retired model id returns.
+	it.each([
+		[
+			"404 for a retired model",
+			() =>
+				Promise.resolve(
+					new Response(
+						JSON.stringify({
+							error: { type: "not_found_error", message: "model: x" },
+						}),
+						{ status: 404 },
+					),
+				),
+		],
+		[
+			"500",
+			() => Promise.resolve(new Response("upstream error", { status: 500 })),
+		],
+		["a network error", () => Promise.reject(new TypeError("fetch failed"))],
+		[
+			"an unparseable reply",
+			() =>
+				Promise.resolve(
+					new Response(
+						JSON.stringify({ content: [{ type: "text", text: "not json" }] }),
+						{ status: 200 },
+					),
+				),
+		],
+	])("falls back to grok on %s", async (_label, anthropicFailure) => {
+		const fetchMock = vi
+			.fn()
+			.mockImplementationOnce(anthropicFailure)
+			.mockResolvedValueOnce(grokOk());
+		vi.stubGlobal("fetch", fetchMock);
+
+		const result = await parseNaturalLanguageQuery("q", "sk-ant", "xai-key");
+
+		expect(result.provider).toBe("grok");
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+	});
+
+	it("asks Anthropic for low effort, leaving room under max_tokens", async () => {
+		const fetchMock = vi.fn(async () => anthropicOk());
+		vi.stubGlobal("fetch", fetchMock);
+
+		await parseNaturalLanguageQuery("q", "sk-ant", "xai-key");
+
+		const [, init] = fetchMock.mock.calls[0] as unknown as [
+			string,
+			RequestInit,
+		];
+		const body = JSON.parse(init.body as string);
+		expect(body.model).toBe("claude-haiku-5-5");
+		expect(body.output_config).toEqual({ effort: "low" });
 	});
 
 	it("does not claim a provider when no provider answered", async () => {

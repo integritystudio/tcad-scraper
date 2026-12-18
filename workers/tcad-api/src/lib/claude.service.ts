@@ -8,7 +8,6 @@
 
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
-import { HttpStatus } from "../../../../utils/http-errors";
 import { getErrorMessage } from "../utils/error-helpers";
 
 const searchFiltersSchema = z.object({
@@ -24,8 +23,13 @@ export type SearchFilters = z.infer<typeof searchFiltersSchema> & {
 	orderBy?: Prisma.PropertyOrderByWithRelationInput;
 };
 
-const CLAUDE_MODEL = "claude-3-haiku-20240307";
-// Pinned to a dated snapshot, matching CLAUDE_MODEL above. Must be a real id
+// Haiku 5.5 thinks by default and its thinking counts against MAX_TOKENS, so
+// the request sets effort "low": this is a short JSON-extraction task, and the
+// cap must leave room for the answer. The previous id, claude-3-haiku-20240307,
+// was retired; Anthropic answers a retired id with 404 not_found_error.
+const CLAUDE_MODEL = "claude-haiku-5-5";
+const CLAUDE_EFFORT = "low";
+// Pinned to a dated snapshot. Must be a real id
 // from GET /v1/models: xAI silently serves a *substitute* for an unknown name
 // rather than erroring (a request for the nonexistent "grok-3" came back
 // served_as "grok-4.3"), so a typo here degrades quietly instead of failing.
@@ -152,19 +156,22 @@ export async function parseNaturalLanguageQuery(
 			provider: "anthropic",
 		};
 	} catch (err) {
-		const errorMessage = getErrorMessage(err);
-		// If Anthropic fails with a billing/quota error and Grok is available, try Grok
-		if (grokKey && shouldFallbackToGrok(err)) {
-			console.warn(
-				`Anthropic API failed (${errorMessage}), falling back to Grok`,
-			);
-			return {
-				...(await callGrokAPI(query, grokKey, signal)),
-				provider: "grok",
-			};
-		}
-		// Otherwise rethrow the original error
-		throw err;
+		// Any Anthropic failure falls back to Grok. An allow-list of statuses
+		// (401/402/429, 400 credit balance) used to gate this, and it left
+		// everything else (a 404 for a retired model, a 5xx, a network error,
+		// an unparseable reply) going straight to a 503 while a funded Grok key
+		// sat unused. Grok is a separate account, so no Anthropic failure says
+		// anything about whether Grok can answer. A timed-out Anthropic leaves
+		// no budget on the shared signal, so Grok's fetch aborts at once and
+		// the caller still reaches the keyword fallback.
+		if (!grokKey) throw err;
+		console.warn(
+			`Anthropic API failed (${getErrorMessage(err)}), falling back to Grok`,
+		);
+		return {
+			...(await callGrokAPI(query, grokKey, signal)),
+			provider: "grok",
+		};
 	}
 }
 
@@ -183,6 +190,7 @@ async function callAnthropicAPI(
 		body: JSON.stringify({
 			model: CLAUDE_MODEL,
 			max_tokens: MAX_TOKENS,
+			output_config: { effort: CLAUDE_EFFORT },
 			messages: [
 				{ role: "user", content: `${SYSTEM_PROMPT}\n\nUser query: "${query}"` },
 			],
@@ -279,51 +287,4 @@ async function callGrokAPI(
 	} catch (err) {
 		throw new Error(`Failed to parse Grok response: ${getErrorMessage(err)}`);
 	}
-}
-
-const FALLBACK_STATUSES: readonly number[] = [
-	HttpStatus.UNAUTHORIZED,
-	HttpStatus.PAYMENT_REQUIRED,
-	HttpStatus.TOO_MANY_REQUESTS,
-];
-
-// Anthropic reports an exhausted credit balance as HTTP 400
-// invalid_request_error ("Your credit balance is too low..."), not 402.
-const CREDIT_BALANCE_ERROR = /credit balance/i;
-
-// AbortSignal.timeout() rejects with a DOMException named "TimeoutError", which
-// carries no HTTP status and no matching message, so the status and message
-// checks below both miss it. The check is structural rather than a property
-// read off Error because DOMException is not guaranteed to subclass Error in
-// every runtime, and the suite runs under Node while production is workerd —
-// so a wrong assumption here would fail silently in production and still pass
-// CI. Six lines of insurance against an untestable difference.
-const TIMEOUT_ERROR_NAME = "TimeoutError";
-
-function isTimeoutError(error: unknown): boolean {
-	return (
-		typeof error === "object" &&
-		error !== null &&
-		(error as { name?: string }).name === TIMEOUT_ERROR_NAME
-	);
-}
-
-export function shouldFallbackToGrok(error: unknown): boolean {
-	// Two distinct reasons to try Grok: Anthropic specifically rejected this
-	// request (billing/auth/rate-limit — another account may not have the same
-	// problem), or we got no answer at all (a timeout says nothing about Grok's
-	// health, so it is worth trying). Under the shared deadline a timed-out
-	// Anthropic leaves no budget, so Grok's fetch aborts at once and the caller
-	// still reaches the keyword fallback — but the predicate stays correct if a
-	// per-provider reserve is ever added.
-	if (isTimeoutError(error)) return true;
-	if (!(error instanceof Error)) return false;
-	// Fallback on 400 (credit balance exhausted), 401 (unauthorized),
-	// 402 (payment required), 429 (rate limit)
-	const status = (error as Error & { status?: number }).status;
-	if (status === HttpStatus.BAD_REQUEST) {
-		return CREDIT_BALANCE_ERROR.test(error.message);
-	}
-	if (status !== undefined) return FALLBACK_STATUSES.includes(status);
-	return /error (401|402|429)/.test(error.message.toLowerCase());
 }

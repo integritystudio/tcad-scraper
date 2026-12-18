@@ -23,7 +23,7 @@ function anthropicOk() {
 	return new Response(
 		JSON.stringify({
 			content: [{ type: "text", text: FILTERS_JSON }],
-			model: "claude-3-haiku-20240307",
+			model: "claude-haiku-5-5",
 		}),
 		{ status: 200 },
 	);
