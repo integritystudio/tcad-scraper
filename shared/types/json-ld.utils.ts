@@ -12,32 +12,6 @@
 import type { PaginatedPropertyResponse, PropertyAPI } from "./property.types";
 
 // ============================================================================
-// Type Definitions for JSON-LD
-// ============================================================================
-
-interface JsonLdBase {
-	"@context": "https://schema.org";
-	"@type": string | string[];
-	"@id"?: string;
-}
-
-interface BreadcrumbItem {
-	"@type": "ListItem";
-	position: number;
-	name: string;
-	item?: string;
-}
-
-interface SearchAction {
-	"@type": "SearchAction";
-	target: {
-		"@type": "EntryPoint";
-		urlTemplate: string;
-	};
-	"query-input": string;
-}
-
-// ============================================================================
 // Individual Property JSON-LD
 // ============================================================================
 
