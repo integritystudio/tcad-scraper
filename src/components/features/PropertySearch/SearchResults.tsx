@@ -50,7 +50,10 @@ const PaginatedResultsGrid = ({
 			{totalPages > 1 && (
 				<div className={styles.pagination}>
 					<p>
-						Showing {startIndex + 1}-{endIndex} of {totalResults} results
+						Showing {startIndex + 1}-{endIndex} of{" "}
+						{results.length < totalResults
+							? `first ${results.length} (${totalResults} total)`
+							: `${totalResults} results`}
 					</p>
 					<div className={styles.pageControls}>
 						<Button

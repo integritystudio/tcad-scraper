@@ -28,17 +28,17 @@ export const PropertySearchContainer = () => {
 			// Track search initiation
 			logSearch(query);
 
-			await search(query);
-		},
-		[search, logSearch],
-	);
+			const count = await search(query);
 
-	// Track search results when they change
-	useEffect(() => {
-		if (results.length > 0 && searchQuery) {
-			logSearchResults(searchQuery, totalResults, !!explanation);
-		}
-	}, [results, totalResults, explanation, searchQuery, logSearchResults]);
+			// Log results using the count returned from the completed fetch, not
+			// stale React state — an effect on `results` fires with the new query
+			// but the previous render's results (finding 7 from the code review).
+			if (count !== null) {
+				logSearchResults(query, count, false);
+			}
+		},
+		[search, logSearch, logSearchResults],
+	);
 
 	// Track errors
 	useEffect(() => {

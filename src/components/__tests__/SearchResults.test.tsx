@@ -1,9 +1,9 @@
 /**
  * SearchResults Component Tests
  *
- * Regression coverage for M42: the pagination footer must report the
- * true match count (totalResults prop), not the size of the fetched
- * batch (results.length), so a capped fetch doesn't imply completeness.
+ * Regression coverage for M42 / finding 2: the pagination footer must surface
+ * the server's true match count (totalResults prop) and make clear that only
+ * the first 50 rows were fetched when fewer results are loaded than total.
  */
 
 import { render, screen } from "@testing-library/react";
@@ -29,7 +29,7 @@ const buildProperty = (index: number): Property => ({
 });
 
 describe("SearchResults", () => {
-	it("shows totalResults (not results.length) in the pagination footer", () => {
+	it("labels the footer 'first N (M total)' when fewer results are loaded than the server total", () => {
 		const fetchedBatch = Array.from({ length: 50 }, (_, i) => buildProperty(i));
 
 		render(
@@ -40,8 +40,26 @@ describe("SearchResults", () => {
 			/>,
 		);
 
-		expect(screen.getByText(/of 3000 results/)).toBeInTheDocument();
-		expect(screen.queryByText(/of 50 results/)).not.toBeInTheDocument();
+		// Should surface both the fetched count and the server total.
+		expect(screen.getByText(/first 50 \(3000 total\)/)).toBeInTheDocument();
+		// Must NOT show a bare "3000 results" or "50 results" that hides the gap.
+		expect(screen.queryByText(/of 3000 results/)).not.toBeInTheDocument();
+	});
+
+	it("shows exact count when all results are loaded (results.length === totalResults)", () => {
+		// 13 results, totalResults also 13 → all loaded, no "first N" label.
+		const fullBatch = Array.from({ length: 13 }, (_, i) => buildProperty(i));
+
+		render(
+			<SearchResults
+				results={fullBatch}
+				totalResults={13}
+				searchQuery="Smith"
+			/>,
+		);
+
+		// RESULTS_PER_PAGE is 12, so page 1 shows items 1-12.
+		expect(screen.getByText(/Showing 1-12 of 13 results/)).toBeInTheDocument();
 	});
 
 	it("still derives the X-Y range from the paginated slice, not totalResults", () => {
@@ -57,7 +75,7 @@ describe("SearchResults", () => {
 
 		// RESULTS_PER_PAGE is 12, so page 1 shows items 1-12.
 		expect(
-			screen.getByText(/Showing 1-12 of 3000 results/),
+			screen.getByText(/Showing 1-12 of first 50 \(3000 total\)/),
 		).toBeInTheDocument();
 	});
 });

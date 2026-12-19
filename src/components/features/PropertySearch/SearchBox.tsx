@@ -71,7 +71,6 @@ export const SearchBox = ({
 				onKeyDown={handleKeyDown}
 				placeholder={placeholder}
 				className={styles.searchInput}
-				disabled={loading}
 				autoComplete="off"
 				aria-label="Search properties by name, address, or natural language query"
 				aria-describedby={hintId}

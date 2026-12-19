@@ -158,12 +158,12 @@ describe("SearchBox", () => {
 			expect(onSearch).not.toHaveBeenCalled();
 		});
 
-		it("should disable input when loading", () => {
+		it("should keep input enabled when loading so typing is not interrupted", () => {
 			const onSearch = vi.fn();
 			render(<SearchBox onSearch={onSearch} loading={true} />);
 
 			const input = screen.getByRole("searchbox");
-			expect(input).toBeDisabled();
+			expect(input).not.toBeDisabled();
 		});
 
 		it("should disable button when loading", () => {

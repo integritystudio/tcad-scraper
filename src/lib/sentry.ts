@@ -63,9 +63,12 @@ export function initializeSentry(): void {
 			const error = hint.originalException;
 
 			if (error instanceof Error) {
-				// Ignore network errors that are expected (offline, etc.)
+				// Ignore network errors that are expected (offline, etc.).
+				// Use exact equality so chunk-load failures ("Failed to fetch dynamically
+				// imported module") still reach Sentry — those are real errors, not
+				// ambient offline noise.
 				if (
-					error.message.includes("Failed to fetch") ||
+					error.message === "Failed to fetch" ||
 					error.message.includes("Network request failed")
 				) {
 					return null;

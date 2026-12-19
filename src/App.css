@@ -1,3 +1,7 @@
+/* Declare cascade layers so the reset never beats layered component rules.
+ * Unlayered rules (e.g. consumer classNames) still win over both layers. */
+@layer reset, card;
+
 /* CSS Custom Properties - Global design tokens */
 :root {
 	/* Primary brand colors */
@@ -29,11 +33,15 @@
 		0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -4px rgba(0, 0, 0, 0.1); /* High elevation */
 }
 
-/* Global reset - ensures consistent spacing and box model */
-* {
-	margin: 0; /* Remove default margins */
-	padding: 0; /* Remove default padding */
-	box-sizing: border-box; /* Include padding and border in element width/height */
+/* Global reset - ensures consistent spacing and box model.
+ * Placed inside @layer reset so component layers (e.g. @layer card) take
+ * priority over it; unlayered consumer classNames still win over both. */
+@layer reset {
+	* {
+		margin: 0; /* Remove default margins */
+		padding: 0; /* Remove default padding */
+		box-sizing: border-box; /* Include padding and border in element width/height */
+	}
 }
 
 /* Base body styles - typography and colors */

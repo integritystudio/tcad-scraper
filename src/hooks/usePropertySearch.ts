@@ -36,7 +36,7 @@ interface UsePropertySearchReturn {
 	answerType: AnswerType | null;
 	answerState: AnswerBoxState;
 	statistics: AnswerStatistics | undefined;
-	search: (query: string, limit?: number) => Promise<void>;
+	search: (query: string, limit?: number) => Promise<number | null>;
 	clearResults: () => void;
 	initialLoad: boolean;
 }
@@ -61,8 +61,8 @@ export const usePropertySearch = (): UsePropertySearchReturn => {
 	const searchAbortRef = useRef<AbortController | null>(null);
 	const initialLoadAbortRef = useRef<AbortController | null>(null);
 
-	const search = useCallback(async (query: string, limit = 50) => {
-		if (!query.trim()) return;
+	const search = useCallback(async (query: string, limit = 50): Promise<number | null> => {
+		if (!query.trim()) return null;
 
 		// Cancel initial load and any in-flight search
 		initialLoadAbortRef.current?.abort();
@@ -129,11 +129,16 @@ export const usePropertySearch = (): UsePropertySearchReturn => {
 			} else {
 				setAnswerState("idle");
 			}
+
+			return data.pagination.total;
 		} catch (err: unknown) {
-			if (err instanceof DOMException && err.name === "AbortError") return;
+			if (err instanceof DOMException && err.name === "AbortError") return null;
+			// Allow the same query to be retried after a failure.
+			lastSearchedRef.current = "";
 			setError(getErrorMessage(err, "An error occurred"));
 			setResults([]);
 			setAnswerState("error");
+			return null;
 		} finally {
 			// Only clear loading if this call wasn't superseded by a newer one —
 			// otherwise a stale, aborted call's finally can clear the flag while
@@ -183,8 +188,12 @@ export const usePropertySearch = (): UsePropertySearchReturn => {
 				if (err instanceof DOMException && err.name === "AbortError") return;
 				setError(getErrorMessage(err, "Failed to load properties"));
 			} finally {
-				setLoading(false);
-				setInitialLoad(false);
+				// Skip state updates when aborted — a concurrent second mount (React
+				// StrictMode) would clear loading while the real request is still pending.
+				if (!abortController.signal.aborted) {
+					setLoading(false);
+					setInitialLoad(false);
+				}
 			}
 		};
 

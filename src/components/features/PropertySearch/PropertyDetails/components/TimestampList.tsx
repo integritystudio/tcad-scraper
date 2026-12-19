@@ -17,6 +17,10 @@ interface TimestampListProps {
 // Pure utility functions moved outside component to avoid recreation on each render
 const formatRelativeTime = (dateString: string): string => {
 	const diffMs = elapsedMs(dateString);
+	// elapsedMs returns NaN when dateString is empty or non-numeric (the API's
+	// epochToISO returns "" for a zero/invalid epoch). Guard before comparing.
+	if (Number.isNaN(diffMs)) return "Unknown";
+
 	const diffDays = Math.floor(diffMs / MS_PER_DAY);
 	const diffHours = Math.floor(diffMs / MS_PER_HOUR);
 	const diffMinutes = Math.floor(diffMs / MS_PER_MINUTE);
@@ -30,6 +34,8 @@ const formatRelativeTime = (dateString: string): string => {
 
 const formatAbsoluteTime = (dateString: string): string => {
 	const date = new Date(dateString);
+	// new Date("") and new Date(0-or-NaN) produce an invalid Date.
+	if (Number.isNaN(date.getTime())) return "Unknown";
 	return date.toLocaleDateString("en-US", {
 		year: "numeric",
 		month: "short",
