@@ -29,7 +29,9 @@ export const HeaderBadge = () => {
 			rel="noopener noreferrer"
 			className={styles.badge}
 			onClick={handleClick}
-			aria-label="Visit Integrity Studio website"
+			// Starts with the visible text so voice users can say what they see
+			// (WCAG 2.5.3; axe-core 4.14 label-content-name-mismatch).
+			aria-label="by Integrity Studio (opens in a new tab)"
 		>
 			<span className={styles.text}>by Integrity Studio</span>
 			<span className={styles.arrow} aria-hidden="true">
