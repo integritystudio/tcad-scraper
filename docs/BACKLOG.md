@@ -35,10 +35,17 @@ Net effect: `FTS_BM25_WEIGHTS` — tuned deliberately so owner name and address 
 
 Fix: preserve the SQL rank, either by re-sorting after `findMany` against the ranked id array, or by selecting the row data in the same ranked query instead of issuing a second `findMany`. The second is fewer round-trips but has to stay inside D1's 100-bound-param limit (see `FTS_MAX_PAGE_SIZE`). -- `workers/tcad-api/src/controllers/property.ts`, `workers/tcad-api/src/lib/keyword-search.ts`
 
-#### T19: Natural-language search still 503s occasionally on large "how many" queries
+#### ~~T19: Natural-language search still 503s occasionally on large "how many" queries~~ [Done]
 
 **Priority**: P2 | **Source**: production 503 triage (2026-12-18, commits 62bf2c8, 85de137)
 "how many unclaimed properties are there in Austin" returned 503 "Database query failed" about 1 request in 7. The main cause was the model writing `{ name: null }` on a required field, which Prisma rejects. 62bf2c8 now falls back to keyword search on that rejection, and the prompt forbids it. One 503 remained in the next 65 requests, and it is not that cause: 25 local runs of the same parser against production D1 all passed. Suspected but unconfirmed: D1 load, since each such request aggregates and groups about 170,000 Austin rows. 85de137 makes `onError` log the wrapped cause, which it did not before. Next step: catch one in `wrangler tail` or Sentry and read the cause. -- `workers/tcad-api/src/controllers/property.ts`, `workers/tcad-api/src/index.ts`
+
+**Done 2026-12-19**: cause confirmed as D1 load. 35 large searches sent back-to-back produced 21 × 503, and `wrangler tail` showed every cause as `D1 DB is overloaded. Too many resources consumed within a 10 second window`, from `findMany`, `count`, `groupBy` and `aggregate` alike. Three changes:
+- an answer query now takes its total from the aggregate's `_count` instead of a separate `count()` scan, which removes one full scan;
+- statistics are computed only for page 1, since the client never reads them on later pages, so paging costs 2 scans instead of 5;
+- one retry after 1.5–2 s on that error; a second failure returns 503 with `Retry-After: 5`, and an overload no longer deletes the query's cached filter.
+
+Not yet measured after a deploy: re-run the 35-request burst and compare it with 21/35.
 
 #### ~~T20: Street searches miss TCAD's abbreviated address format~~ [Done]
 
