@@ -13,6 +13,17 @@ export interface Property {
 	scraped_at: string;
 	created_at: string;
 	updated_at: string;
+	/** Roll year of this record. Search returns each property's latest year. */
+	year?: number;
+	/** The property's other roll years, newest first (natural-language search only). */
+	earlier_years?: EarlierYear[];
+}
+
+/** One earlier roll year of a search result. */
+export interface EarlierYear {
+	year: number;
+	appraised_value: number;
+	assessed_value: number | null;
 }
 
 // ============================================================================

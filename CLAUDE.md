@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-**Last Updated**: August 9, 2026 | **Version**: 6.12
+**Last Updated**: December 18, 2026 | **Version**: 6.13
 
 ## Project Overview
 
@@ -27,6 +27,21 @@ React (5174) → CF Workers (Hono) → D1 (SQLite at edge)
 
 All secrets via Doppler (local dev) + `wrangler secret` (Workers). **Doppler project**: `integrity-studio` | **Configs**: `dev` / `prd` (also `stg`, `dev_personal`).
 
+**Worker secret sources** — the Worker name differs from the Doppler name for two of the AI keys, so set them by piping the Doppler value (never paste it):
+
+| Worker secret | Doppler (`prd`) |
+|---|---|
+| `ANTHROPIC_API_KEY` | `ANTHROPIC_TCAD_KEY` (not `ANTHROPIC_API_KEY`, which `prd` does not have) |
+| `OPENAI_API_KEY` | `OPENAI_TCAD_KEY` |
+| `XAI_API_KEY` | `XAI_API_KEY` |
+| `API_KEY` | `TCAD_API_KEY` |
+
+```bash
+cd workers/tcad-api && doppler secrets get ANTHROPIC_TCAD_KEY -p integrity-studio -c prd --plain | npx wrangler secret put ANTHROPIC_API_KEY
+```
+
+The frontend's GitHub Pages deploy needs the `DOPPLER_TOKEN_PROD` GitHub secret (it supplies `VITE_API_URL` and `CLOUDFLARE_D1_TOKEN` at build time).
+
 ---
 
 ## Key Components
@@ -38,8 +53,8 @@ All secrets via Doppler (local dev) + `wrangler secret` (Workers). **Doppler pro
 - `src/controllers/api-usage.ts` - API usage routes
 - `src/middleware/auth.ts` - API key (`x-api-key`) auth + Zod validation middleware
 - `src/db.ts` - Prisma + D1 connection (`PrismaD1` adapter)
-- `src/lib/claude.service.ts` - Natural language search (Anthropic primary, **xAI/Grok** fallback via `XAI_API_URL`; query capped at 500 chars via Zod) + `sanitizeWhereClause`
-- `src/lib/keyword-search.ts` - FTS5 keyword fallback, used when **neither** AI provider is reachable (e.g. both unfunded). Matches `properties_fts` (migrations 0002 + 0004) with bm25 column weights, pages in SQL, and degrades once more to LIKE `contains` if the virtual table is missing
+- `src/lib/claude.service.ts` - Natural language search: one query-parsing call, tried in order **Anthropic (`claude-haiku-5-5`) → OpenAI (`gpt-6-luna`) → xAI (`grok-4.20-0309-non-reasoning`)**; any failure moves to the next provider with a key, all sharing one 20 s budget. Each hop logs `event: "ai_provider_fallback"` with a `reason` (`credit_exhausted` logs at error level). Query capped at 500 chars via Zod; also exports `sanitizeWhereClause`. Per-query cost, measured tokens and rejected models (xAI silently substitutes models it does not have; `gpt-6-luna` rejects `max_tokens`): [docs/QUERY_PRICING.md](docs/QUERY_PRICING.md)
+- `src/lib/keyword-search.ts` - FTS5 keyword fallback, used when **none** of the three AI providers answers (e.g. all unfunded). Matches `properties_fts` (migrations 0002 + 0004) with bm25 column weights, pages in SQL, and degrades once more to LIKE `contains` if the virtual table is missing
 - `src/utils/constants.ts` - TCAD_API_URL, chunk sizes, D1 micro-chunk config, FTS page/relax bounds, cache TTLs. **No request timeouts live here** despite the name suggesting it — those are module-local (`AI_PROVIDER_TIMEOUT_MS` in `lib/claude.service.ts`, an inline literal in `index.ts`), and the only shared one is `API_CLIENT_TIMEOUT_MS` in the repo-root `utils/constants.ts`. This line claimed "timeouts" until 2026-08-11 and sent a reviewer to the wrong file
 - `src/utils/epoch-dates.ts` - `nowEpoch()`, `epochToISO()`, `dateToEpoch()` — D1 date workaround
 - `src/utils/json-array.ts` - `serializeIds()`/`deserializeIds()` for JSON-serialized arrays
@@ -178,7 +193,8 @@ TCAD_YEAR=2026 doppler run -- npx tsx scripts/enqueue-tail-terms.ts [--phase N]
 - **TCAD prefix-matches word starts**, so a 4-char prefix is a strict superset of every longer word beginning with it (`pflu` → 21,662 matches ≈ `Pflugerville`'s 21,439). Corollaries: never enqueue a word whose 4-char prefix was already searched (`grou` saved 259; `group`, run minutes later, saved 0), and mine candidates as 4-char prefixes rather than whole words
 - **Multi-word queries match terms independently, not as a phrase** — `F M RD` matched `F M 1826 RD` (3,109 matches, 162 saved) where the tokens are non-adjacent. So the superset rule applies to multi-word terms too: a generic multi-word term subsumes every specific one sharing its tokens. A 72-term `F M RD <route>` grid run *after* the generic `F M RD` returned **0** — run specific before generic, or skip the specific entirely
 - **Hyphens are part of the token, and prefix matching does not cross them** — `mo-pac` returned 966 matches while `mopa` returned 46. Hyphenated street names (`MO-PAC`, `BLAKE-MANOR`) must be typed with the hyphen
-- **The TCAD search API returns no state category code** (A/B/C1/F1/L1/M1/XV…). Its raw response is captured in `scraper.workflow.ts`'s raw interface and persisted to 88 D1 columns (`UPSERT_COLUMNS`); the category-shaped candidates are all something else — `as_code` is subdivision (A0024, S20976), `use_cd` is a use code (1, 61, "AFF PRG"), `sic_cd` is SIC industry, `market_area` is appraisal area. Coverage cannot be reconciled against the certified totals per-category without a different data source
+- **The TCAD search API returns no state category code** (A/B/C1/F1/L1/M1/XV…). Its raw response is captured in `scraper.workflow.ts`'s raw interface and persisted to 88 D1 columns (`UPSERT_COLUMNS`); the category-shaped candidates are all something else — `as_code` is subdivision (A0024, S20976), `use_cd` is a use code (1, 61, "AFF PRG"), `sic_cd` is SIC industry, `market_area` is appraisal area. Coverage cannot be reconciled against the certified totals per-category without a different data source. The same gap affects search: `prop_type` holds only `R` (real property, homes and businesses alike), `P` (business personal property), `MH` and `MN`, so it cannot express residential/commercial/industrial. Since 2026-12-18 the search prompt (`SYSTEM_PROMPT` in `claude.service.ts`) approximates those categories with `zoning` prefixes (mostly City of Austin codes: `SF`/`MF`/`R-`… residential, `CS`/`GR`/`LR`/`CBD`… commercial, `LI`/`MI`/`IP` industrial) and requires a caveat in `explanation`. Before that, the prompt suggested `propType: "Commercial"`, which matched 0 rows. Zoning is sparse: ~26% of 2025 rows and ~50% of 2026 rows have a real value (`"0"` means none); search reads mostly 2026 rows (see `is_latest` below), so the caveat says about half. A zero result can be genuine: Round Rock's Travis County slice has no zoning in 2025 and is almost all `SF-S` in 2026
+- **Natural-language search covers every roll year, one row per property** (since 2026-12-18; before that it read only `DISPLAY_YEAR = 2025`). It filters on `properties.is_latest = 1` (migration 0006): the property's newest year, so a property held for 2025 and 2026 shows and counts once, at its 2026 values, and one held for a single year still appears (6,473 are 2025-only, 12,078 2026-only). Each result carries `earlier_years` for the card's year-over-year line. The flag is stored because computing it per request (`NOT EXISTS` a later year) took 9 s on D1. `bulkUpsert` recomputes it for every property_id it writes, in the same `db.batch()`, so a new roll year flips it as it is scraped; `scripts/backfill-is-latest.ts` set it for rows that existed before the migration. Any other writer to `properties` must do the same, or the property shows twice or not at all. The list, stats and filter routes still use `DISPLAY_YEAR`
 - **Env vars**: `TCAD_YEAR` is the only one (wrangler.toml `vars`). The chunk sizes are **source constants, not env vars** — `UPSERT_CHUNK_SIZE = 50`, `UPSERT_COLUMNS = 88`, `DEDUPE_KV_CHUNK_SIZE = 2000`, all in `workers/tcad-api/src/utils/constants.ts`. `DEDUPE_KV_CHUNK_SIZE` bounds rows per KV value in the workflow's dedupe step: a KV value caps at 25 MiB and the 88-column capture runs ~1.7 KB/row, so a ~17k-row term serialized to 28.8 MB and failed the job outright (incident 2026-08-08)
 
 ---

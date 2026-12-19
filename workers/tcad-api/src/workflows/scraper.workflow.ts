@@ -53,7 +53,10 @@ import {
 } from "../utils/constants";
 import { nowEpoch } from "../utils/epoch-dates";
 import { getErrorMessage } from "../utils/error-helpers";
-import { buildUpsertStatements } from "../utils/upsert-sql";
+import {
+	buildIsLatestStatements,
+	buildUpsertStatements,
+} from "../utils/upsert-sql";
 
 /**
  * Derive success_rate and avg_results_per_search from the just-incremented
@@ -751,7 +754,8 @@ function toEpochOrNull(val: string | undefined | null): string | null {
  *
  * Strategy:
  *  1. Query existing property_ids for this chunk to detect new vs updated
- *  2. Execute micro-chunked multi-row upserts in a single batch()
+ *  2. Execute micro-chunked multi-row upserts in a single batch(), then
+ *     recompute is_latest for the same property_ids in that batch
  *  3. Return new/updated counts based on pre-query diff
  */
 async function bulkUpsert(
@@ -775,12 +779,15 @@ async function bulkUpsert(
 		.all<{ property_id: string }>();
 	const existingIds = new Set(existing.results.map((r) => r.property_id));
 
-	// Step 2: Upsert via a single D1 batch of multi-row statements
+	// Step 2: Upsert via a single D1 batch of multi-row statements. The
+	// is_latest recompute rides in the same batch (still one subrequest) and
+	// runs after the inserts, so it sees this chunk's new rows.
 	const now = nowEpoch();
 	await db.batch(
-		buildUpsertStatements(chunk, searchTerm, year, now).map(({ sql, params }) =>
-			db.prepare(sql).bind(...params),
-		),
+		[
+			...buildUpsertStatements(chunk, searchTerm, year, now),
+			...buildIsLatestStatements(ids),
+		].map(({ sql, params }) => db.prepare(sql).bind(...params)),
 	);
 
 	// Step 3: Calculate new vs updated from pre-query diff

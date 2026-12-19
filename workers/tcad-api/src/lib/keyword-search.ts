@@ -242,8 +242,9 @@ export function buildKeywordSearchFilters(query: string): SearchFilters {
 	//
 	// This narrows the *result set*, not the scan: `contains` compiles to
 	// LIKE '%x%', which no index can drive, so the plan stays
-	// "SEARCH properties USING INDEX properties_year_idx (year=?)" and visits
-	// every row of the roll year either way. Measured on production D1, this
+	// an index search on the row filter (the roll year when this was measured;
+	// is_latest since 2026-12-18) and visits every row it admits. Measured on
+	// production D1, this
 	// shape costs more than the single-literal one it replaced — "oak street"
 	// (2 tokens x 7 columns) took 6.8s against 379ms — because each row is
 	// tested against 14 LIKEs instead of 4. It is bought deliberately: the old
@@ -279,14 +280,13 @@ export function buildKeywordSearchFilters(query: string): SearchFilters {
 async function ftsCount(
 	prisma: PrismaClient,
 	match: string,
-	year: number,
 	bounds: ValueBounds,
 ): Promise<number> {
 	const countRows = await prisma.$queryRaw<Array<{ total: number }>>`
 		SELECT COUNT(*) AS total
 		FROM properties_fts f
 		JOIN properties p ON p.rowid = f.rowid
-		WHERE properties_fts MATCH ${match} AND p.year = ${year}
+		WHERE properties_fts MATCH ${match} AND p.is_latest = 1
 		  AND (${bounds.min} IS NULL OR p.appraised_value > ${bounds.min})
 		  AND (${bounds.max} IS NULL OR p.appraised_value < ${bounds.max})
 	`;
@@ -313,7 +313,6 @@ async function ftsCount(
 async function ftsRankedIds(
 	prisma: PrismaClient,
 	match: string,
-	year: number,
 	bounds: ValueBounds,
 	limit: number,
 	offset: number,
@@ -322,7 +321,7 @@ async function ftsRankedIds(
 		SELECT p.id
 		FROM properties_fts f
 		JOIN properties p ON p.rowid = f.rowid
-		WHERE properties_fts MATCH ${match} AND p.year = ${year}
+		WHERE properties_fts MATCH ${match} AND p.is_latest = 1
 		  AND (${bounds.min} IS NULL OR p.appraised_value > ${bounds.min})
 		  AND (${bounds.max} IS NULL OR p.appraised_value < ${bounds.max})
 		ORDER BY bm25(
@@ -431,13 +430,12 @@ function cityCandidates(tokens: string[]): string[] {
 async function resolveCityFilter(
 	prisma: PrismaClient,
 	tokens: string[],
-	year: number,
 ): Promise<{ city: string; rows: number } | null> {
 	if (tokens.length === 0) return null;
 	const counted = await Promise.all(
 		cityCandidates(tokens).map(async (city) => ({
 			city,
-			rows: await prisma.property.count({ where: { year, city } }),
+			rows: await prisma.property.count({ where: { isLatest: true, city } }),
 		})),
 	);
 	const viable = counted
@@ -477,26 +475,18 @@ type RelaxOutcome =
 async function relaxToOr(
 	prisma: PrismaClient,
 	searchText: string,
-	year: number,
 	bounds: ValueBounds,
 	limit: number,
 	offset: number,
 ): Promise<RelaxOutcome> {
 	const fullOrMatch = buildFtsMatchQuery(searchText, "OR");
-	const fullOrTotal = await ftsCount(prisma, fullOrMatch, year, bounds);
+	const fullOrTotal = await ftsCount(prisma, fullOrMatch, bounds);
 
 	if (fullOrTotal > FTS_OR_RELAX_MAX_MATCHES) {
 		return { mode: "too-broad", matchCount: fullOrTotal };
 	}
 
-	const ids = await ftsRankedIds(
-		prisma,
-		fullOrMatch,
-		year,
-		bounds,
-		limit,
-		offset,
-	);
+	const ids = await ftsRankedIds(prisma, fullOrMatch, bounds, limit, offset);
 	return { mode: "or", page: { ids, total: fullOrTotal } };
 }
 
@@ -509,11 +499,14 @@ async function relaxToOr(
  * When `precomputedTotal` is present in the returned object the caller should:
  *  - use that value as `total` instead of running `prisma.property.count`
  *  - NOT apply `skip`/`take` to the `findMany` — the page is already correct
+ *
+ * Searches every roll year but only each property's latest record
+ * (`is_latest = 1`, migration 0006), the same rows the AI path serves, so a
+ * property never appears once per year.
  */
 export async function searchKeywordFallback(
 	prisma: PrismaClient,
 	query: string,
-	year: number,
 	limit = FTS_MAX_PAGE_SIZE,
 	offset = 0,
 ): Promise<SearchFilters & { precomputedTotal?: number }> {
@@ -543,7 +536,7 @@ export async function searchKeywordFallback(
 		const subjectTokens = extractSignalTokens(
 			stripSortPhrase(searchText, sort.phrase),
 		);
-		const city = await resolveCityFilter(prisma, subjectTokens, year);
+		const city = await resolveCityFilter(prisma, subjectTokens);
 		if (city) {
 			return {
 				whereClause: hasBounds(bounds)
@@ -555,7 +548,7 @@ export async function searchKeywordFallback(
 		}
 		if (subjectTokens.length === 0) {
 			// "the ten most valuable properties" — no subject to narrow by, so
-			// order the whole roll year. Still a real answer to the question.
+			// order every property. Still a real answer to the question.
 			return {
 				whereClause: hasBounds(bounds) ? boundsWhereClause(bounds) : {},
 				orderBy,
@@ -583,7 +576,7 @@ export async function searchKeywordFallback(
 		// single broad token is its own AND expression, so "properties in Austin"
 		// arrives here as `"austin"` — 171,187 rows — and ranking that trips the
 		// same CPU limit the OR guard was added for.
-		const andTotal = await ftsCount(prisma, requireAll, year, bounds);
+		const andTotal = await ftsCount(prisma, requireAll, bounds);
 		if (andTotal > FTS_OR_RELAX_MAX_MATCHES) {
 			return {
 				whereClause: { id: { in: [] } },
@@ -595,7 +588,7 @@ export async function searchKeywordFallback(
 			ids:
 				andTotal === 0
 					? []
-					: await ftsRankedIds(prisma, requireAll, year, bounds, limit, offset),
+					: await ftsRankedIds(prisma, requireAll, bounds, limit, offset),
 			total: andTotal,
 		};
 
@@ -613,14 +606,7 @@ export async function searchKeywordFallback(
 			};
 		}
 
-		const outcome = await relaxToOr(
-			prisma,
-			searchText,
-			year,
-			bounds,
-			limit,
-			offset,
-		);
+		const outcome = await relaxToOr(prisma, searchText, bounds, limit, offset);
 
 		if (outcome.mode === "too-broad") {
 			// Every token, even alone, matched more rows than can be safely

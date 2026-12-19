@@ -29,6 +29,7 @@ import {
 	scrapeRequestSchema,
 } from "../types/property.types";
 import {
+	D1_MAX_BOUND_PARAMS,
 	FTS_MAX_PAGE_SIZE,
 	RESPONSE_CACHE_TTL_SECONDS,
 } from "../utils/constants";
@@ -36,8 +37,63 @@ import { epochToISO, nowEpoch } from "../utils/epoch-dates";
 import { getErrorMessage } from "../utils/error-helpers";
 import { transformPropertyToSnakeCase } from "../utils/property-transformers";
 
+// Roll year for the list, stats and filter routes. Natural-language search
+// does not use it: it covers every year, one row per property (is_latest).
 // TODO: Update to 2026 when TCAD publishes 2026 appraised values
 const DISPLAY_YEAR = 2025;
+
+/** One earlier roll year of a search result, for its year-over-year line. */
+interface EarlierYear {
+	year: number;
+	appraised_value: number;
+	assessed_value: number | null;
+}
+
+// Ids per lookup: D1 allows 100 bound parameters, and isLatest takes one.
+const EARLIER_YEARS_CHUNK = D1_MAX_BOUND_PARAMS - 1;
+
+/**
+ * Earlier roll years of the given properties, newest first. Search returns
+ * each property's latest record (is_latest = 1); these are its other ones.
+ */
+async function loadEarlierYears(
+	prisma: AppEnv["Variables"]["prisma"],
+	propertyIds: string[],
+): Promise<Map<string, EarlierYear[]>> {
+	const ids = [...new Set(propertyIds)];
+	const chunks: string[][] = [];
+	for (let i = 0; i < ids.length; i += EARLIER_YEARS_CHUNK) {
+		chunks.push(ids.slice(i, i + EARLIER_YEARS_CHUNK));
+	}
+	const rows = (
+		await Promise.all(
+			chunks.map((chunk) =>
+				prisma.property.findMany({
+					where: { propertyId: { in: chunk }, isLatest: false },
+					select: {
+						propertyId: true,
+						year: true,
+						appraisedValue: true,
+						assessedValue: true,
+					},
+					orderBy: { year: "desc" },
+				}),
+			),
+		)
+	).flat();
+
+	const byProperty = new Map<string, EarlierYear[]>();
+	for (const row of rows) {
+		const years = byProperty.get(row.propertyId) ?? [];
+		years.push({
+			year: row.year,
+			appraised_value: row.appraisedValue,
+			assessed_value: row.assessedValue,
+		});
+		byProperty.set(row.propertyId, years);
+	}
+	return byProperty;
+}
 
 const app = new Hono<AppEnv>();
 
@@ -172,7 +228,6 @@ const runNaturalLanguageSearch = async (
 		const fallback = await searchKeywordFallback(
 			prisma,
 			query,
-			DISPLAY_YEAR,
 			Math.min(limit, FTS_MAX_PAGE_SIZE),
 			offset,
 		);
@@ -190,7 +245,13 @@ const runNaturalLanguageSearch = async (
 		ftsPrecomputedTotal = fallback.precomputedTotal;
 	}
 
-	const yearFilteredClause = { ...whereClause, year: DISPLAY_YEAR };
+	// Every roll year, but only each property's latest record, so a property
+	// held for both 2025 and 2026 counts once (its 2026 values) and one held
+	// for a single year still appears. Earlier years ride along per result.
+	const latestClause: Prisma.PropertyWhereInput = {
+		...whereClause,
+		isLatest: true,
+	};
 
 	// Rows this request can actually serve. The FTS fallback returns a single
 	// SQL page, so it cannot honour a limit above FTS_MAX_PAGE_SIZE; every other
@@ -208,7 +269,7 @@ const runNaturalLanguageSearch = async (
 		// and do not re-apply skip/take (which would paginate within the page).
 		const [properties, total] = await Promise.all([
 			prisma.property.findMany({
-				where: yearFilteredClause,
+				where: latestClause,
 				orderBy: orderBy || { scrapedAt: "desc" },
 				...(ftsPrecomputedTotal === undefined
 					? { skip: offset, take: effectiveLimit }
@@ -216,7 +277,7 @@ const runNaturalLanguageSearch = async (
 			}),
 			ftsPrecomputedTotal !== undefined
 				? Promise.resolve(ftsPrecomputedTotal)
-				: prisma.property.count({ where: yearFilteredClause }),
+				: prisma.property.count({ where: latestClause }),
 		]);
 
 		let statistics: AnswerStatistics | undefined;
@@ -225,7 +286,7 @@ const runNaturalLanguageSearch = async (
 		if (answer) {
 			const [aggregates, cityStats, typeStats] = await Promise.all([
 				prisma.property.aggregate({
-					where: yearFilteredClause,
+					where: latestClause,
 					_avg: { appraisedValue: true },
 					_sum: { appraisedValue: true },
 					_min: { appraisedValue: true },
@@ -233,14 +294,14 @@ const runNaturalLanguageSearch = async (
 				}),
 				prisma.property.groupBy({
 					by: ["city"],
-					where: { ...yearFilteredClause, city: { not: null } },
+					where: { ...latestClause, city: { not: null } },
 					_count: true,
 					orderBy: { _count: { city: "desc" } },
 					take: 1,
 				}),
 				prisma.property.groupBy({
 					by: ["propType"],
-					where: yearFilteredClause,
+					where: latestClause,
 					_count: true,
 					orderBy: { _count: { propType: "desc" } },
 					take: 5,
@@ -282,6 +343,11 @@ const runNaturalLanguageSearch = async (
 				);
 		}
 
+		const earlierYears = await loadEarlierYears(
+			prisma,
+			properties.map((p) => p.propertyId),
+		);
+
 		// Prevent hono/cache from storing a degraded (keyword-fallback) response
 		// for the full TTL. The AI providers may recover before the cache entry
 		// expires; serving a no-store response lets the next request retry them.
@@ -290,7 +356,10 @@ const runNaturalLanguageSearch = async (
 		}
 
 		return c.json({
-			data: properties.map(transformPropertyToSnakeCase),
+			data: properties.map((p) => ({
+				...transformPropertyToSnakeCase(p),
+				earlier_years: earlierYears.get(p.propertyId) ?? [],
+			})),
 			pagination: {
 				total,
 				limit: effectiveLimit,

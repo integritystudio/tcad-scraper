@@ -24,6 +24,10 @@ model Property {
   createdAt       String  @default("0") @map("created_at")
   updatedAt       String  @default("0") @map("updated_at")
   year            Int
+  // 1 when no row for this propertyId has a later year (migration 0006).
+  // Maintained by the scraper upsert; search filters on it to show each
+  // property once across roll years.
+  isLatest        Boolean @default(true) @map("is_latest")
 
   // Full TCAD raw-field capture (migration 0003). All nullable — rows
   // scraped before the migration stay null until re-scraped.
@@ -108,6 +112,7 @@ model Property {
   @@index([propType])
   @@index([appraisedValue])
   @@index([year])
+  @@index([isLatest])
   @@index([city, propType])
   @@index([city, appraisedValue])
   @@index([propType, appraisedValue])

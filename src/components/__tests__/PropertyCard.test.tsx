@@ -19,7 +19,10 @@ import {
 } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Property } from "../../types";
-import { PropertyCard } from "../features/PropertySearch/PropertyCard";
+import {
+	formatValueChange,
+	PropertyCard,
+} from "../features/PropertySearch/PropertyCard";
 
 // Read the raw CSS source directly (bypassing the CSS-modules test mock,
 // which replaces imports with a class-name proxy, not the file contents).
@@ -77,6 +80,46 @@ const mockProperty: Property = {
 describe("PropertyCard", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+	});
+
+	describe("Roll years", () => {
+		it("names the record's year on the appraised value", () => {
+			render(<PropertyCard property={{ ...mockProperty, year: 2026 }} />);
+			expect(screen.getByText("Appraised Value (2026)")).toBeInTheDocument();
+		});
+
+		it("shows the previous year's value and the change", () => {
+			render(
+				<PropertyCard
+					property={{
+						...mockProperty,
+						year: 2026,
+						earlier_years: [
+							{ year: 2025, appraised_value: 400000, assessed_value: 380000 },
+						],
+					}}
+				/>,
+			);
+			expect(screen.getByText("2025")).toBeInTheDocument();
+			expect(screen.getByText("$400,000")).toBeInTheDocument();
+			expect(screen.getByText("(+12.5%)")).toBeInTheDocument();
+		});
+
+		it("shows no earlier-year row for a property seen in one year", () => {
+			render(
+				<PropertyCard
+					property={{ ...mockProperty, year: 2025, earlier_years: [] }}
+				/>,
+			);
+			expect(screen.queryByText(/%\)/)).not.toBeInTheDocument();
+		});
+
+		it("formats the change with a sign, and skips a zero base", () => {
+			expect(formatValueChange(450000, 400000)).toBe("+12.5%");
+			expect(formatValueChange(388000, 400000)).toBe("-3.0%");
+			expect(formatValueChange(400000, 400000)).toBe("0.0%");
+			expect(formatValueChange(400000, 0)).toBeNull();
+		});
 	});
 
 	describe("Collapsed State (Default)", () => {

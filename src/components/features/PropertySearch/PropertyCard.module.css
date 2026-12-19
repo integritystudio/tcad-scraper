@@ -56,6 +56,11 @@
 	color: var(--neutral-900, #111827);
 }
 
+.change {
+	font-weight: 400;
+	color: var(--neutral-600, #4b5563);
+}
+
 .mono {
 	font-family: "SF Mono", Monaco, "Cascadia Code", "Roboto Mono", monospace;
 	font-size: 0.8125rem;

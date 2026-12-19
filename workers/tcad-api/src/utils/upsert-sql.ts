@@ -190,3 +190,40 @@ export function buildUpsertStatements(
 	}
 	return statements;
 }
+
+// 1 when no row for the same property has a later year, else 0.
+const LATEST_EXPR =
+	"(CASE WHEN EXISTS (SELECT 1 FROM properties newer WHERE newer.property_id = properties.property_id AND newer.year > properties.year) THEN 0 ELSE 1 END)";
+
+// D1 caps bound parameters at 100 per statement; one is spare headroom.
+const IS_LATEST_MAX_IDS = 99;
+
+/**
+ * Recompute properties.is_latest (migration 0006) for every row of the given
+ * property_ids: 1 when no row for the same property has a later year.
+ *
+ * Run in the same db.batch() as the upserts, after them, so a property's
+ * first row for a new roll year clears the flag on its older rows. It
+ * recomputes rather than only clearing, so it also repairs a row inserted for
+ * an *older* year than one already held (it must not become latest).
+ * Split at IS_LATEST_MAX_IDS ids per statement to stay under D1's limit.
+ *
+ * Only rows whose flag actually changes are written. Every UPDATE on
+ * properties fires the FTS AFTER UPDATE trigger (migration 0004), which
+ * rewrites the row's search-index entry, so writing unchanged rows cost
+ * several writes each on every save (found during the 2026-12-18 backfill).
+ */
+export function buildIsLatestStatements(
+	propertyIds: readonly string[],
+): UpsertStatement[] {
+	const ids = [...new Set(propertyIds)];
+	const statements: UpsertStatement[] = [];
+	for (let i = 0; i < ids.length; i += IS_LATEST_MAX_IDS) {
+		const chunk = ids.slice(i, i + IS_LATEST_MAX_IDS);
+		statements.push({
+			sql: `UPDATE properties SET is_latest = ${LATEST_EXPR} WHERE property_id IN (${chunk.map(() => "?").join(", ")}) AND is_latest != ${LATEST_EXPR}`,
+			params: chunk,
+		});
+	}
+	return statements;
+}

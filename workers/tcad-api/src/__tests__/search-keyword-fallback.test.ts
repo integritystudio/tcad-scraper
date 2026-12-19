@@ -12,6 +12,7 @@ import { parseNaturalLanguageQuery } from "../lib/claude.service";
 import { FTS_MAX_PAGE_SIZE } from "../utils/constants";
 
 const mockFindMany = vi.fn();
+const mockEarlierYears = vi.fn();
 const mockCount = vi.fn();
 const mockQueryRaw = vi.fn();
 let capturedWhere: unknown;
@@ -19,7 +20,10 @@ let capturedWhere: unknown;
 vi.mock("../db", () => ({
 	createPrisma: () => ({
 		property: {
-			findMany: (args: { where: unknown }) => {
+			findMany: (args: { where: { isLatest?: boolean } }) => {
+				// The route makes a second findMany for each result's earlier
+				// roll years (isLatest: false); record only the search itself.
+				if (args.where.isLatest === false) return mockEarlierYears(args);
 				capturedWhere = args.where;
 				return mockFindMany(args);
 			},
@@ -60,7 +64,54 @@ describe("POST /api/properties/search — keyword fallback", () => {
 		vi.clearAllMocks();
 		capturedWhere = undefined;
 		mockFindMany.mockResolvedValue([]);
+		mockEarlierYears.mockResolvedValue([]);
 		mockCount.mockResolvedValue(0);
+	});
+
+	it("attaches each result's earlier roll years, newest first", async () => {
+		mockQueryRaw.mockImplementation((...args: unknown[]) => {
+			const sql = Array.from(args[0] as TemplateStringsArray).join("?");
+			return Promise.resolve(
+				sql.includes("COUNT(*)") ? [{ total: 2 }] : [{ id: "row-a" }],
+			);
+		});
+		mockFindMany.mockResolvedValue([
+			{ id: "row-a", propertyId: "A", year: 2026, appraisedValue: 500_000 },
+			{ id: "row-b", propertyId: "B", year: 2025, appraisedValue: 300_000 },
+		]);
+		mockEarlierYears.mockResolvedValue([
+			{
+				propertyId: "A",
+				year: 2025,
+				appraisedValue: 450_000,
+				assessedValue: 400_000,
+			},
+		]);
+
+		const res = await searchRequest();
+
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as {
+			data: Array<{
+				property_id: string;
+				year: number;
+				earlier_years: unknown[];
+			}>;
+		};
+		expect(body.data.map((p) => [p.property_id, p.year])).toEqual([
+			["A", 2026],
+			["B", 2025],
+		]);
+		expect(body.data[0].earlier_years).toEqual([
+			{ year: 2025, appraised_value: 450_000, assessed_value: 400_000 },
+		]);
+		// B has no other year on record: an empty list, not a missing field.
+		expect(body.data[1].earlier_years).toEqual([]);
+		expect(mockEarlierYears).toHaveBeenCalledWith(
+			expect.objectContaining({
+				where: { propertyId: { in: ["A", "B"] }, isLatest: false },
+			}),
+		);
 	});
 
 	it("serves FTS5 keyword results instead of 503", async () => {
@@ -86,7 +137,7 @@ describe("POST /api/properties/search — keyword fallback", () => {
 		// One AND ftsQueryPage call = 2 $queryRaw calls (page + count)
 		expect(mockQueryRaw).toHaveBeenCalledTimes(2);
 		expect(capturedWhere).toMatchObject({
-			year: 2025,
+			isLatest: true,
 			id: { in: ["prop-1", "prop-2"] },
 		});
 	});
@@ -109,7 +160,7 @@ describe("POST /api/properties/search — keyword fallback", () => {
 		const body = (await res.json()) as { query: { explanation: string } };
 		expect(body.query.explanation).toContain('Keyword search for "Oak Street"');
 		expect(capturedWhere).toMatchObject({
-			year: 2025,
+			isLatest: true,
 			id: { in: ["prop-1"] },
 		});
 	});
@@ -178,7 +229,7 @@ describe("POST /api/properties/search — keyword fallback", () => {
 			],
 		});
 		expect(capturedWhere).toMatchObject({
-			year: 2025,
+			isLatest: true,
 			AND: [colsFor("oak"), colsFor("street")],
 		});
 	});

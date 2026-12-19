@@ -128,13 +128,7 @@ describe("searchKeywordFallback", () => {
 			},
 		} as unknown as PrismaClient;
 
-		const result = await searchKeywordFallback(
-			prisma,
-			"Oak Street",
-			2025,
-			50,
-			100,
-		);
+		const result = await searchKeywordFallback(prisma, "Oak Street", 50, 100);
 
 		const pageLimit = pageValues[pageValues.length - 2] as number;
 		const pageOffset = pageValues[pageValues.length - 1] as number;
@@ -145,8 +139,8 @@ describe("searchKeywordFallback", () => {
 		expect(result.whereClause).toEqual({ id: { in: ["p1"] } });
 	});
 
-	it("FTS_MAX_PAGE_SIZE fits within D1's 100-param budget when year is bound", () => {
-		// The data-fetch does WHERE id IN (pageIds) AND year = ? — ids + 1 for year
+	it("FTS_MAX_PAGE_SIZE fits within D1's 100-param budget with one extra binding", () => {
+		// The data-fetch does WHERE id IN (pageIds) AND is_latest = ? — ids + 1
 		// must be <= 100.
 		expect(FTS_MAX_PAGE_SIZE + 1).toBeLessThanOrEqual(100);
 	});
@@ -166,14 +160,14 @@ describe("searchKeywordFallback", () => {
 			},
 		} as unknown as PrismaClient;
 
-		await searchKeywordFallback(prisma, "Oak Street", 2025);
+		await searchKeywordFallback(prisma, "Oak Street");
 
-		// page query: match, year, min-null, min-null, max-null, max-null,
+		// page query: match, min-null, min-null, max-null, max-null,
+		//   (is_latest = 1 is a literal, not a binding)
 		//   bm25 weights (name, propertyAddress, city, description,
 		//                 ownerName, nameSecondary, dba), limit, offset
 		expect(pageValues).toEqual([
 			'"oak" AND "street"',
-			2025,
 			null,
 			null,
 			null,
@@ -189,14 +183,45 @@ describe("searchKeywordFallback", () => {
 			0,
 		]);
 		// count query has the same WHERE bindings but no ORDER BY / LIMIT / OFFSET
-		expect(countValues).toEqual([
-			'"oak" AND "street"',
-			2025,
-			null,
-			null,
-			null,
-			null,
-		]);
+		expect(countValues).toEqual(['"oak" AND "street"', null, null, null, null]);
+	});
+
+	it("searches each property's latest record across years, not one roll year", async () => {
+		const sqls: string[] = [];
+		const prisma = {
+			$queryRaw: (strings: TemplateStringsArray) => {
+				const sql = Array.from(strings).join("?");
+				sqls.push(sql);
+				return Promise.resolve(
+					sql.includes("COUNT(*)") ? [{ total: 1 }] : [{ id: "p1" }],
+				);
+			},
+		} as unknown as PrismaClient;
+
+		await searchKeywordFallback(prisma, "Oak Street");
+
+		expect(sqls.length).toBeGreaterThan(0);
+		for (const sql of sqls) {
+			expect(sql).toContain("p.is_latest = 1");
+			expect(sql).not.toMatch(/p\.year\s*=/);
+		}
+	});
+
+	it("counts city candidates over latest records only", async () => {
+		const wheres: unknown[] = [];
+		const prisma = {
+			property: {
+				count: ({ where }: { where: unknown }) => {
+					wheres.push(where);
+					return Promise.resolve(1_000);
+				},
+			},
+			$queryRaw: () => Promise.resolve([]),
+		} as unknown as PrismaClient;
+
+		await searchKeywordFallback(prisma, "most valuable properties in Manor");
+
+		expect(wheres).toContainEqual({ isLatest: true, city: "MANOR" });
 	});
 
 	it("weights name and address above description in the bm25 ordering", async () => {
@@ -214,11 +239,11 @@ describe("searchKeywordFallback", () => {
 			},
 		} as unknown as PrismaClient;
 
-		await searchKeywordFallback(prisma, "condominium", 2025);
+		await searchKeywordFallback(prisma, "condominium");
 
-		// Weights are positioned after the 6 WHERE bindings; limit+offset are the last 2.
+		// Weights are positioned after the 5 WHERE bindings; limit+offset are the last 2.
 		// Column order: name, property_address, city, description, owner_name, name_secondary, dba
-		const weights = pageValues.slice(6, -2);
+		const weights = pageValues.slice(5, -2);
 		expect(weights[0]).toBe(10.0); // name (primary owner, highest)
 		expect(weights[3]).toBe(1.0); // description (lowest)
 		expect(weights[4]).toBe(9.0); // owner_name (secondary owner identity)
@@ -242,7 +267,6 @@ describe("searchKeywordFallback", () => {
 		const result = await searchKeywordFallback(
 			prisma,
 			"properties in Austin worth over 500k",
-			2025,
 		);
 
 		// Stopwords and the comparison phrase are gone; only "austin" matches.
@@ -262,7 +286,6 @@ describe("searchKeywordFallback", () => {
 		const result = await searchKeywordFallback(
 			prisma,
 			"all properties over 500k",
-			2025,
 		);
 
 		expect(result.whereClause).toEqual({ appraisedValue: { gt: 500_000 } });
@@ -280,7 +303,7 @@ describe("searchKeywordFallback", () => {
 			},
 		} as unknown as PrismaClient;
 
-		const result = await searchKeywordFallback(prisma, "Oak Street", 2025);
+		const result = await searchKeywordFallback(prisma, "Oak Street");
 
 		expect(matches).toEqual(['"oak" AND "street"']);
 		expect(result.explanation).toContain("matching all terms");
@@ -304,11 +327,7 @@ describe("searchKeywordFallback", () => {
 			},
 		} as unknown as PrismaClient;
 
-		const result = await searchKeywordFallback(
-			prisma,
-			"zilker park trust",
-			2025,
-		);
+		const result = await searchKeywordFallback(prisma, "zilker park trust");
 
 		// Only the OR expression is ever ranked: the AND count came back 0, and
 		// ranking a match set already known to be empty is a wasted D1 query.
@@ -339,7 +358,7 @@ describe("searchKeywordFallback", () => {
 			},
 		} as unknown as PrismaClient;
 
-		const result = await searchKeywordFallback(prisma, "foo bar", 2025);
+		const result = await searchKeywordFallback(prisma, "foo bar");
 
 		expect(result.whereClause).toEqual({ id: { in: ["p-or"] } });
 		expect(result.precomputedTotal).toBe(FTS_OR_RELAX_MAX_MATCHES);
@@ -374,7 +393,7 @@ describe("searchKeywordFallback", () => {
 			},
 		} as unknown as PrismaClient;
 
-		const result = await searchKeywordFallback(prisma, "common rare", 2025);
+		const result = await searchKeywordFallback(prisma, "common rare");
 
 		expect(result.whereClause).toEqual({ id: { in: [] } });
 		expect(result.precomputedTotal).toBe(0);
@@ -410,7 +429,7 @@ describe("searchKeywordFallback", () => {
 			},
 		} as unknown as PrismaClient;
 
-		const result = await searchKeywordFallback(prisma, "huge massive", 2025);
+		const result = await searchKeywordFallback(prisma, "huge massive");
 
 		expect(result.whereClause).toEqual({ id: { in: [] } });
 		expect(result.precomputedTotal).toBe(0);
@@ -435,7 +454,7 @@ describe("searchKeywordFallback", () => {
 			},
 		} as unknown as PrismaClient;
 
-		const result = await searchKeywordFallback(prisma, "Pflugerville", 2025);
+		const result = await searchKeywordFallback(prisma, "Pflugerville");
 
 		// Counted, found empty, and never ranked — one query, not two.
 		expect(pageMatches).toEqual([]);
@@ -540,7 +559,6 @@ describe("searchKeywordFallback — superlative queries", () => {
 		const result = await searchKeywordFallback(
 			prisma,
 			"ten most valuable properties in Austin, TX",
-			2025,
 		);
 
 		expect(result.whereClause).toEqual({ city: "AUSTIN" });
@@ -558,7 +576,6 @@ describe("searchKeywordFallback — superlative queries", () => {
 		const result = await searchKeywordFallback(
 			prisma,
 			"most valuable in Austin TX",
-			2025,
 		);
 		expect(result.whereClause).toEqual({ city: "AUSTIN" });
 	});
@@ -568,7 +585,6 @@ describe("searchKeywordFallback — superlative queries", () => {
 		const result = await searchKeywordFallback(
 			prisma,
 			"most valuable properties in Del Valle",
-			2025,
 		);
 		expect(result.whereClause).toEqual({ city: "DEL VALLE" });
 	});
@@ -579,7 +595,6 @@ describe("searchKeywordFallback — superlative queries", () => {
 		const result = await searchKeywordFallback(
 			prisma,
 			"the ten most valuable properties",
-			2025,
 		);
 		expect(result.whereClause).toEqual({});
 		expect(result.orderBy).toEqual({ appraisedValue: "desc" });
@@ -591,7 +606,6 @@ describe("searchKeywordFallback — superlative queries", () => {
 		const result = await searchKeywordFallback(
 			prisma,
 			"most valuable properties in Austin over 500k",
-			2025,
 		);
 		expect(result.whereClause).toEqual({
 			AND: [{ city: "AUSTIN" }, { appraisedValue: { gt: 500_000 } }],
@@ -607,7 +621,6 @@ describe("searchKeywordFallback — superlative queries", () => {
 		const result = await searchKeywordFallback(
 			prisma,
 			"most valuable properties on Congress Ave",
-			2025,
 		);
 		expect(result.whereClause).toEqual({ id: { in: [] } });
 		expect(result.precomputedTotal).toBe(0);
@@ -620,7 +633,6 @@ describe("searchKeywordFallback — superlative queries", () => {
 		const result = await searchKeywordFallback(
 			prisma,
 			"cheapest properties in Austin",
-			2025,
 		);
 		expect(result.orderBy).toEqual({ appraisedValue: "asc" });
 		expect(result.explanation).toContain("least valuable first");
@@ -643,11 +655,7 @@ describe("searchKeywordFallback — AND-path breadth guard", () => {
 			},
 		} as unknown as PrismaClient;
 
-		const result = await searchKeywordFallback(
-			prisma,
-			"properties in Austin",
-			2025,
-		);
+		const result = await searchKeywordFallback(prisma, "properties in Austin");
 
 		expect(ranked).toEqual([]);
 		expect(result.whereClause).toEqual({ id: { in: [] } });
@@ -673,7 +681,7 @@ describe("searchKeywordFallback — regression guards", () => {
 			},
 		} as unknown as PrismaClient;
 
-		const result = await searchKeywordFallback(prisma, "oak street", 2025);
+		const result = await searchKeywordFallback(prisma, "oak street");
 
 		expect(ranked).toEqual(['"oak" AND "street"']);
 		expect(result.whereClause).toEqual({ id: { in: ["p1"] } });
@@ -700,7 +708,6 @@ describe("searchKeywordFallback — regression guards", () => {
 		const result = await searchKeywordFallback(
 			prisma,
 			"ten most valuable properties in Austin, TX",
-			2025,
 		);
 
 		expect(ranked).toEqual([]);
@@ -725,7 +732,6 @@ describe("resolveCityFilter — CITY_MATCH_MIN_ROWS floor", () => {
 		const result = await searchKeywordFallback(
 			cityPrisma(CITY_MATCH_MIN_ROWS - 1),
 			"most valuable properties in Tx",
-			2025,
 		);
 
 		expect(result.whereClause).toEqual({ id: { in: [] } });
@@ -737,7 +743,6 @@ describe("resolveCityFilter — CITY_MATCH_MIN_ROWS floor", () => {
 		const result = await searchKeywordFallback(
 			cityPrisma(CITY_MATCH_MIN_ROWS),
 			"most valuable properties in Manor",
-			2025,
 		);
 
 		expect(result.whereClause).toEqual({ city: "MANOR" });
