@@ -28,6 +28,16 @@ vi.mock("../db", () => ({
 				return mockFindMany(args);
 			},
 			count: () => mockCount(),
+			// The answer path's statistics; values are irrelevant to these tests.
+			aggregate: () =>
+				Promise.resolve({
+					_count: 1,
+					_avg: { appraisedValue: null },
+					_sum: { appraisedValue: null },
+					_min: { appraisedValue: null },
+					_max: { appraisedValue: null },
+				}),
+			groupBy: () => Promise.resolve([]),
 		},
 		$queryRaw: (...args: unknown[]) => mockQueryRaw(...args),
 	}),
@@ -208,6 +218,128 @@ describe("POST /api/properties/search — keyword fallback", () => {
 
 		expect(res.status).toBe(200);
 		expect(res.headers.get("Cache-Control") ?? "").not.toContain("no-store");
+	});
+
+	// T19: D1 rate-limits the whole database ("D1 DB is overloaded. Too many
+	// resources consumed within a 10 second window"); 21 of 35 large searches
+	// sent back-to-back 503'd on it (2026-12-19).
+	describe("when D1 is overloaded", () => {
+		const overloaded = () => {
+			const err = new Error(
+				"D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.",
+			);
+			err.name = "PrismaClientUnknownRequestError";
+			return err;
+		};
+		const aiFilter = {
+			filters: {
+				whereClause: { city: { contains: "Austin" } },
+				explanation: "Properties in Austin",
+			},
+			provider: "anthropic" as const,
+		};
+		// Advance the fake clock until the request settles: its retry timer is
+		// scheduled only after several awaits, so one runAllTimers can miss it.
+		const settle = async (pending: Promise<Response>) => {
+			let done: Response | undefined;
+			pending.then((r) => {
+				done = r;
+			});
+			for (let i = 0; i < 50 && !done; i++) {
+				await vi.advanceTimersByTimeAsync(100);
+			}
+			return pending;
+		};
+
+		it("retries once and answers", async () => {
+			vi.useFakeTimers({ toFake: ["setTimeout"] });
+			try {
+				vi.mocked(parseNaturalLanguageQuery).mockResolvedValueOnce(aiFilter);
+				mockFindMany.mockRejectedValueOnce(overloaded()).mockResolvedValue([]);
+
+				const res = await settle(Promise.resolve(searchRequest()));
+
+				expect(res.status).toBe(200);
+				expect(mockFindMany).toHaveBeenCalledTimes(2);
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it("503s with Retry-After when the retry is also overloaded, keeping the cached filter", async () => {
+			vi.useFakeTimers({ toFake: ["setTimeout"] });
+			try {
+				vi.mocked(parseNaturalLanguageQuery).mockResolvedValueOnce(aiFilter);
+				mockFindMany.mockRejectedValue(overloaded());
+				const kv = {
+					get: vi.fn(async () => null),
+					put: vi.fn(async () => undefined),
+					delete: vi.fn(async () => undefined),
+				};
+
+				const res = await settle(
+					Promise.resolve(
+						app.request(
+							"/api/properties/search?query=Austin",
+							{ method: "GET" },
+							{ ...TEST_ENV, RESPONSE_CACHE: kv },
+						),
+					),
+				);
+
+				expect(res.status).toBe(503);
+				expect(res.headers.get("Retry-After")).toBe("5");
+				expect(mockFindMany).toHaveBeenCalledTimes(2);
+				// Busy, not wrong: page 2 must still use page 1's filter.
+				expect(kv.delete).not.toHaveBeenCalled();
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+	});
+
+	describe("answer statistics", () => {
+		const answerFilter = {
+			filters: {
+				whereClause: { city: { contains: "Austin" } },
+				explanation: "Properties in Austin",
+				answer: "There are {count} properties",
+			},
+			provider: "anthropic" as const,
+		};
+		const at = (offset: number) =>
+			app.request(
+				`/api/properties/search?query=Austin&offset=${offset}`,
+				{ method: "GET" },
+				TEST_ENV,
+			);
+
+		it("come from one aggregate on the first page, with no separate count", async () => {
+			vi.mocked(parseNaturalLanguageQuery).mockResolvedValueOnce(answerFilter);
+
+			const body = (await (await at(0)).json()) as {
+				pagination: { total: number };
+				query: { answer?: string };
+			};
+
+			expect(body.query.answer).toBe("There are 1 properties");
+			expect(body.pagination.total).toBe(1);
+			expect(mockCount).not.toHaveBeenCalled();
+		});
+
+		it("are skipped on later pages, which only need the rows and a count", async () => {
+			vi.mocked(parseNaturalLanguageQuery).mockResolvedValueOnce(answerFilter);
+			mockCount.mockResolvedValue(120);
+
+			const body = (await (await at(50)).json()) as {
+				pagination: { total: number };
+				query: { answer?: string };
+			};
+
+			expect(body.query.answer).toBeUndefined();
+			expect(body.pagination.total).toBe(120);
+			expect(mockCount).toHaveBeenCalledTimes(1);
+		});
 	});
 
 	describe("parsed-query cache", () => {

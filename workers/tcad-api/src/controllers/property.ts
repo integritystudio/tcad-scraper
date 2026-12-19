@@ -295,26 +295,31 @@ const runNaturalLanguageSearch = async (
 			// When the FTS fallback ran SQL pagination, the returned ids are already
 			// the correct page and the total was pre-computed — skip Prisma's count
 			// and do not re-apply skip/take (which would paginate within the page).
-			const [properties, total] = await Promise.all([
-				prisma.property.findMany({
-					where: latestClause,
-					orderBy: orderBy || { scrapedAt: "desc" },
-					...(ftsPrecomputedTotal === undefined
-						? { skip: offset, take: effectiveLimit }
-						: {}),
-				}),
-				ftsPrecomputedTotal !== undefined
-					? Promise.resolve(ftsPrecomputedTotal)
-					: prisma.property.count({ where: latestClause }),
-			]);
+			const findPage = prisma.property.findMany({
+				where: latestClause,
+				orderBy: orderBy || { scrapedAt: "desc" },
+				...(ftsPrecomputedTotal === undefined
+					? { skip: offset, take: effectiveLimit }
+					: {}),
+			});
 
 			let statistics: AnswerStatistics | undefined;
 			let formattedAnswer: string | undefined;
+			let properties: Awaited<typeof findPage>;
+			let total: number;
 
-			if (answer && total > 0) {
-				const [aggregates, cityStats, typeStats] = await Promise.all([
+			// Each query below scans every matching row — ~170,000 for "in
+			// Austin" — and D1 rate-limits the whole database on resources spent
+			// per 10 seconds ("D1 DB is overloaded", T19). So: the answer's
+			// statistics only on the first page (the client reads them only
+			// there), and the total from the aggregate's _count rather than a
+			// separate count() scan.
+			if (answer && offset === 0 && ftsPrecomputedTotal === undefined) {
+				const [page, aggregates, cityStats, typeStats] = await Promise.all([
+					findPage,
 					prisma.property.aggregate({
 						where: latestClause,
+						_count: true,
 						_avg: { appraisedValue: true },
 						_sum: { appraisedValue: true },
 						_min: { appraisedValue: true },
@@ -335,40 +340,51 @@ const runNaturalLanguageSearch = async (
 						take: 5,
 					}),
 				]);
+				properties = page;
+				total = aggregates._count;
 
-				statistics = {
-					avgValue: aggregates._avg.appraisedValue ?? undefined,
-					totalValue: aggregates._sum.appraisedValue ?? undefined,
-					priceRange:
-						aggregates._min.appraisedValue !== null &&
-						aggregates._max.appraisedValue !== null
-							? {
-									min: aggregates._min.appraisedValue,
-									max: aggregates._max.appraisedValue,
-								}
-							: undefined,
-					topCity:
-						cityStats.length > 0 && cityStats[0].city
-							? { name: cityStats[0].city, count: cityStats[0]._count }
-							: undefined,
-					propertyTypes: typeStats.map((t) => ({
-						type: t.propType,
-						count: t._count,
-					})),
-				};
+				if (total > 0) {
+					statistics = {
+						avgValue: aggregates._avg.appraisedValue ?? undefined,
+						totalValue: aggregates._sum.appraisedValue ?? undefined,
+						priceRange:
+							aggregates._min.appraisedValue !== null &&
+							aggregates._max.appraisedValue !== null
+								? {
+										min: aggregates._min.appraisedValue,
+										max: aggregates._max.appraisedValue,
+									}
+								: undefined,
+						topCity:
+							cityStats.length > 0 && cityStats[0].city
+								? { name: cityStats[0].city, count: cityStats[0]._count }
+								: undefined,
+						propertyTypes: typeStats.map((t) => ({
+							type: t.propType,
+							count: t._count,
+						})),
+					};
 
-				formattedAnswer = answer
-					.replace("{count}", total.toLocaleString())
-					.replace(
-						"{totalValue}",
-						statistics.totalValue
-							? new Intl.NumberFormat("en-US", {
-									style: "currency",
-									currency: "USD",
-									maximumFractionDigits: 0,
-								}).format(statistics.totalValue)
-							: "$0",
-					);
+					formattedAnswer = answer
+						.replace("{count}", total.toLocaleString())
+						.replace(
+							"{totalValue}",
+							statistics.totalValue
+								? new Intl.NumberFormat("en-US", {
+										style: "currency",
+										currency: "USD",
+										maximumFractionDigits: 0,
+									}).format(statistics.totalValue)
+								: "$0",
+						);
+				}
+			} else {
+				[properties, total] = await Promise.all([
+					findPage,
+					ftsPrecomputedTotal !== undefined
+						? Promise.resolve(ftsPrecomputedTotal)
+						: prisma.property.count({ where: latestClause }),
+				]);
 			}
 
 			const earlierYears = await loadEarlierYears(
@@ -415,18 +431,40 @@ const runNaturalLanguageSearch = async (
 		// about 1 request in 7 for that query (2026-12-18). The question is
 		// still answerable by keyword, so answer it that way, not with a 503.
 		const cause = err instanceof Error ? err.cause : undefined;
-		// Whatever failed, don't keep a cached filter that may be the cause:
-		// every later page of this query would replay it for the cache's hour.
-		if (!wasDegraded) await kv?.delete(cacheKey).catch(() => undefined);
+		// Unless D1 was just busy, don't keep a cached filter that may be the
+		// cause: every later page of this query would replay it for an hour.
+		if (!wasDegraded && !isD1OverloadError(cause)) {
+			await kv?.delete(cacheKey).catch(() => undefined);
+		}
 		if (!wasDegraded && isPrismaValidationError(cause)) {
 			await useKeywordFallback(
 				`AI filter rejected by Prisma (${getErrorMessage(cause).slice(-200)})`,
 			);
 			return respond();
 		}
+		// D1's 10-second resource window (T19) clears quickly; one paced retry
+		// turns most of these into a 200. A second failure stays a 503, so a
+		// burst is not answered with more load.
+		if (isD1OverloadError(cause)) {
+			console.warn(
+				JSON.stringify({ event: "d1_overloaded_retry", offset, query }),
+			);
+			await new Promise((r) =>
+				setTimeout(r, D1_OVERLOAD_RETRY_MS + Math.random() * 500),
+			);
+			return respond();
+		}
 		throw err;
 	}
 };
+
+/** Pause before retrying a search that hit D1's resource rate limit. */
+const D1_OVERLOAD_RETRY_MS = 1500;
+
+/** D1's per-database rate limit: "Too many resources consumed within a 10 second window". */
+function isD1OverloadError(err: unknown): boolean {
+	return getErrorMessage(err).includes("D1 DB is overloaded");
+}
 
 /** Prisma's client-side rejection of a malformed query (never reaches D1). */
 function isPrismaValidationError(err: unknown): boolean {

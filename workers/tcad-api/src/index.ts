@@ -110,6 +110,9 @@ app.onError((err, c) => {
 			});
 			Sentry.captureException(err);
 		}
+		// Every 503 here is transient (D1 rate limit, AI provider outage).
+		if (err.status === HttpStatus.SERVICE_UNAVAILABLE)
+			c.header("Retry-After", "5");
 		return c.json(
 			errorResponseBody(err.message, err.status, err.details),
 			err.status,
