@@ -52,6 +52,28 @@ Fix: preserve the SQL rank, either by re-sorting after `findMany` against the ra
 - serve aggregates from KV, keyed on the parsed filter;
 - check with `EXPLAIN QUERY PLAN` whether `orderBy: scrapedAt` with skip/take sorts every match on each page, and whether an index on `(is_latest, city)` helps the `equals` filters (`contains` cannot use it).
 
+**Update 2026-12-19, after 9aa2fb0 (migration 0007, Worker version 190a867b)**: three changes went live:
+
+- a `city_stats` table, refreshed hourly;
+- a `(is_latest, city, scraped_at)` index;
+- city filters rewritten to an indexed `city IN (...)`.
+
+D1 has no `sqlite_stat1`, so without the composite index the planner always picked `properties_is_latest_idx`. Rows read per query:
+
+- one page of Austin: 659,504 → 50;
+- a count of commercial properties in Austin: 498,443 → 160,751.
+
+The same 35-request burst still gave 17 × 503 (13 before; the runs are noisy), with 26 retries and no other traffic on D1. Pure city searches are fixed: "how many properties are in Austin" passed 5 of 5, up from 2 of 5. Still failing:
+
+- city plus zoning: homes and commercial properties in Austin, 4 of 5 each. Their answer path still makes 3 aggregate passes over ~160k rows;
+- owner-name and address searches: LLC failed 4 of 5 and Lake Drive 3 of 5. A `contains` on name or address cannot use an index, so these scan all ~500k latest rows.
+
+Failing queries in the log: 8 `findMany`, 6 `aggregate`, 3 `groupBy`. Next options:
+
+- fold `aggregate` plus both `groupBy`s into one `groupBy(["city", "propType"])` with `_count`, `_sum`, `_min` and `_max`, and reduce it in JS. That makes one scan instead of three;
+- check whether the overload retry adds load during a burst;
+- for name and address searches, use the FTS table (`properties_fts`) instead of LIKE.
+
 #### ~~T20: Street searches miss TCAD's abbreviated address format~~ [Done]
 
 **Priority**: P2 | **Source**: E2E triage (2026-12-18)
