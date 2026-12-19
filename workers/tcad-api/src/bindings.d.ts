@@ -15,7 +15,11 @@ export interface Env {
 
 	// Secrets (set via `wrangler secret put <NAME>`)
 	API_KEY: string;
-	ANTHROPIC_API_KEY: string;
+	// Natural-language search providers, tried in this order. Each is optional:
+	// a missing key skips that provider. Values come from Doppler
+	// ANTHROPIC_TCAD_KEY, OPENAI_TCAD_KEY and XAI_API_KEY (see README).
+	ANTHROPIC_API_KEY?: string;
+	OPENAI_API_KEY?: string;
 	XAI_API_KEY?: string;
 	SENTRY_DSN: string;
 	TOKEN_WORKER_URL: string;

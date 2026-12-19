@@ -147,11 +147,11 @@ const runNaturalLanguageSearch = async (
 	let wasDegraded = false;
 
 	try {
-		const { filters: parsed } = await parseNaturalLanguageQuery(
-			query,
-			c.env.ANTHROPIC_API_KEY,
-			c.env.XAI_API_KEY,
-		);
+		const { filters: parsed } = await parseNaturalLanguageQuery(query, {
+			anthropic: c.env.ANTHROPIC_API_KEY,
+			openai: c.env.OPENAI_API_KEY,
+			grok: c.env.XAI_API_KEY,
+		});
 		whereClause = sanitizeWhereClause(
 			parsed.whereClause,
 		) as Prisma.PropertyWhereInput;
@@ -344,8 +344,11 @@ app.get("/search/test", async (c) => {
 	try {
 		const { filters, provider, model } = await parseNaturalLanguageQuery(
 			testQuery,
-			c.env.ANTHROPIC_API_KEY,
-			c.env.XAI_API_KEY,
+			{
+				anthropic: c.env.ANTHROPIC_API_KEY,
+				openai: c.env.OPENAI_API_KEY,
+				grok: c.env.XAI_API_KEY,
+			},
 		);
 		return c.json({
 			success: true,

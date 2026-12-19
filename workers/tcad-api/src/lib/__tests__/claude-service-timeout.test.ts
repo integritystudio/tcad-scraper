@@ -70,7 +70,7 @@ describe("provider timeout signal", () => {
 			}),
 		);
 
-		await parseNaturalLanguageQuery("q", "sk-ant");
+		await parseNaturalLanguageQuery("q", { anthropic: "sk-ant" });
 
 		expect(capturedSignal).toBeInstanceOf(AbortSignal);
 	});
@@ -88,7 +88,7 @@ describe("provider timeout signal", () => {
 			}),
 		);
 
-		await parseNaturalLanguageQuery("q", "sk-ant");
+		await parseNaturalLanguageQuery("q", { anthropic: "sk-ant" });
 
 		expect(AbortSignal.timeout).toHaveBeenCalledWith(AI_PROVIDER_TIMEOUT_MS);
 		expect(capturedSignal).toBe(mockSignal);
@@ -107,7 +107,10 @@ describe("provider timeout signal", () => {
 				}),
 		);
 
-		await parseNaturalLanguageQuery("q", "sk-ant", "xai-key");
+		await parseNaturalLanguageQuery("q", {
+			anthropic: "sk-ant",
+			grok: "xai-key",
+		});
 
 		expect(grokSignal).toBeInstanceOf(AbortSignal);
 	});
@@ -122,7 +125,10 @@ describe("provider timeout signal", () => {
 				.mockResolvedValueOnce(grokOk()),
 		);
 
-		await parseNaturalLanguageQuery("q", "sk-ant", "xai-key");
+		await parseNaturalLanguageQuery("q", {
+			anthropic: "sk-ant",
+			grok: "xai-key",
+		});
 
 		// Two timeouts would mean Grok gets a fresh budget after Anthropic has
 		// already spent one, doubling the worst case before keyword search runs.
@@ -146,7 +152,10 @@ describe("provider timeout signal", () => {
 				}),
 		);
 
-		await parseNaturalLanguageQuery("q", "sk-ant", "xai-key");
+		await parseNaturalLanguageQuery("q", {
+			anthropic: "sk-ant",
+			grok: "xai-key",
+		});
 
 		expect(signals).toHaveLength(2);
 		expect(signals[0]).toBeInstanceOf(AbortSignal);
@@ -185,7 +194,7 @@ describe("provider timeout signal", () => {
 		);
 
 		await expect(
-			parseNaturalLanguageQuery("q", "sk-ant", "xai-key"),
+			parseNaturalLanguageQuery("q", { anthropic: "sk-ant", grok: "xai-key" }),
 		).rejects.toThrow(/aborted/i);
 		expect(grokWaited).toBe(false);
 	});
@@ -221,8 +230,8 @@ describe("provider timeout signal", () => {
 		);
 
 		// No Grok key — Anthropic timeout should propagate to the caller.
-		await expect(parseNaturalLanguageQuery("q", "sk-ant")).rejects.toThrow(
-			/aborted/i,
-		);
+		await expect(
+			parseNaturalLanguageQuery("q", { anthropic: "sk-ant" }),
+		).rejects.toThrow(/aborted/i);
 	});
 });

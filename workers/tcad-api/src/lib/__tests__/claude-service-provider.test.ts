@@ -44,6 +44,7 @@ function grokOk(model = "grok-4.20-0309-non-reasoning") {
 
 afterEach(() => {
 	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
 });
 
 describe("parseNaturalLanguageQuery provider reporting", () => {
@@ -53,7 +54,10 @@ describe("parseNaturalLanguageQuery provider reporting", () => {
 			vi.fn(async () => anthropicOk()),
 		);
 
-		const result = await parseNaturalLanguageQuery("q", "sk-ant", "xai-key");
+		const result = await parseNaturalLanguageQuery("q", {
+			anthropic: "sk-ant",
+			grok: "xai-key",
+		});
 
 		expect(result.provider).toBe("anthropic");
 		expect(result.model).toBe("claude-haiku-5-5");
@@ -69,7 +73,10 @@ describe("parseNaturalLanguageQuery provider reporting", () => {
 			.mockResolvedValueOnce(grokOk());
 		vi.stubGlobal("fetch", fetchMock);
 
-		const result = await parseNaturalLanguageQuery("q", "sk-ant", "xai-key");
+		const result = await parseNaturalLanguageQuery("q", {
+			anthropic: "sk-ant",
+			grok: "xai-key",
+		});
 
 		expect(result.provider).toBe("grok");
 		expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -90,7 +97,10 @@ describe("parseNaturalLanguageQuery provider reporting", () => {
 				.mockResolvedValueOnce(grokOk("grok-4.3")),
 		);
 
-		const result = await parseNaturalLanguageQuery("q", "sk-ant", "xai-key");
+		const result = await parseNaturalLanguageQuery("q", {
+			anthropic: "sk-ant",
+			grok: "xai-key",
+		});
 
 		expect(result.model).toBe("grok-4.3");
 	});
@@ -132,7 +142,10 @@ describe("parseNaturalLanguageQuery provider reporting", () => {
 			.mockResolvedValueOnce(grokOk());
 		vi.stubGlobal("fetch", fetchMock);
 
-		const result = await parseNaturalLanguageQuery("q", "sk-ant", "xai-key");
+		const result = await parseNaturalLanguageQuery("q", {
+			anthropic: "sk-ant",
+			grok: "xai-key",
+		});
 
 		expect(result.provider).toBe("grok");
 		expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -142,7 +155,10 @@ describe("parseNaturalLanguageQuery provider reporting", () => {
 		const fetchMock = vi.fn(async () => anthropicOk());
 		vi.stubGlobal("fetch", fetchMock);
 
-		await parseNaturalLanguageQuery("q", "sk-ant", "xai-key");
+		await parseNaturalLanguageQuery("q", {
+			anthropic: "sk-ant",
+			grok: "xai-key",
+		});
 
 		const [, init] = fetchMock.mock.calls[0] as unknown as [
 			string,
@@ -153,6 +169,101 @@ describe("parseNaturalLanguageQuery provider reporting", () => {
 		expect(body.output_config).toEqual({ effort: "low" });
 	});
 
+	it("reports openai when it answers after Anthropic fails", async () => {
+		// OpenAI is second in the chain, so Grok is never called here.
+		const fetchMock = vi
+			.fn()
+			.mockResolvedValueOnce(anthropicCreditExhausted())
+			.mockResolvedValueOnce(grokOk("gpt-6-luna"));
+		vi.stubGlobal("fetch", fetchMock);
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		vi.spyOn(console, "error").mockImplementation(() => {});
+
+		const result = await parseNaturalLanguageQuery("q", {
+			anthropic: "sk-ant",
+			grok: "xai-key",
+			openai: "sk-oai",
+		});
+
+		expect(result.provider).toBe("openai");
+		expect(result.model).toBe("gpt-6-luna");
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+	});
+
+	it("sends OpenAI max_completion_tokens and low reasoning effort", async () => {
+		// gpt-6-luna rejects max_tokens with a 400 unsupported_parameter.
+		const fetchMock = vi.fn(async () => grokOk("gpt-6-luna"));
+		vi.stubGlobal("fetch", fetchMock);
+
+		await parseNaturalLanguageQuery("q", { anthropic: "", openai: "sk-oai" });
+
+		const [url, init] = fetchMock.mock.calls[0] as unknown as [
+			string,
+			RequestInit,
+		];
+		const body = JSON.parse(init.body as string);
+		expect(url).toBe("https://api.openai.com/v1/chat/completions");
+		expect(body).toMatchObject({
+			model: "gpt-6-luna",
+			max_completion_tokens: 1024,
+			reasoning_effort: "low",
+		});
+		expect(body).not.toHaveProperty("max_tokens");
+		expect(init.headers).toMatchObject({ Authorization: "Bearer sk-oai" });
+	});
+
+	it("treats null optional fields as absent instead of rejecting the reply", async () => {
+		// grok-4.20 sends "orderBy": null for counts and averages; that used to
+		// fail the parse and push a usable filter into the keyword fallback.
+		const reply = JSON.stringify({
+			whereClause: { name: { contains: "trust" } },
+			orderBy: null,
+			explanation: "Trust-owned properties",
+			answer: null,
+			answerType: null,
+		});
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(
+				async () =>
+					new Response(
+						JSON.stringify({ content: [{ type: "text", text: reply }] }),
+						{ status: 200 },
+					),
+			),
+		);
+
+		const result = await parseNaturalLanguageQuery("q", {
+			anthropic: "sk-ant",
+		});
+
+		expect(result.provider).toBe("anthropic");
+		expect(result.filters.whereClause).toEqual({
+			name: { contains: "trust" },
+		});
+		expect(result.filters.orderBy).toBeUndefined();
+		expect(result.filters.answer).toBeUndefined();
+		expect(result.filters.answerType).toBeUndefined();
+	});
+
+	it("still rejects a null whereClause", async () => {
+		const reply = JSON.stringify({ whereClause: null, explanation: "x" });
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(
+				async () =>
+					new Response(
+						JSON.stringify({ content: [{ type: "text", text: reply }] }),
+						{ status: 200 },
+					),
+			),
+		);
+
+		await expect(
+			parseNaturalLanguageQuery("q", { anthropic: "sk-ant" }),
+		).rejects.toThrow(/Failed to parse Claude response/);
+	});
+
 	it("does not claim a provider when no provider answered", async () => {
 		vi.stubGlobal(
 			"fetch",
@@ -161,8 +272,8 @@ describe("parseNaturalLanguageQuery provider reporting", () => {
 
 		// No fallback key, so the Anthropic error propagates rather than
 		// resolving to a misleading success.
-		await expect(parseNaturalLanguageQuery("q", "sk-ant")).rejects.toThrow(
-			/credit balance/i,
-		);
+		await expect(
+			parseNaturalLanguageQuery("q", { anthropic: "sk-ant" }),
+		).rejects.toThrow(/credit balance/i);
 	});
 });

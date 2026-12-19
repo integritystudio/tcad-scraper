@@ -3,19 +3,29 @@
  * Ported from server/src/lib/claude.service.ts.
  * Key changes: no module-level Anthropic client, API key passed as argument,
  * uses fetch directly instead of Anthropic SDK (lighter for Workers bundle).
- * Supports fallback to Grok (xAI) when the Anthropic balance is unavailable.
+ * Providers are tried in order (Anthropic, then OpenAI, then xAI/Grok); any
+ * failure moves on to the next provider that has a key.
  */
 
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { getErrorMessage } from "../utils/error-helpers";
 
+// Models send null for an optional field they have nothing to put in:
+// grok-4.20 returned "orderBy": null for 2 of 8 test queries (a count and an
+// average, which have no natural ordering). .optional() rejected that, so a
+// usable filter failed the whole parse and the search fell to keyword
+// matching. Accept null and normalize it to undefined, so nothing downstream
+// sees a null.
+const absentIfNull = <T extends z.ZodTypeAny>(schema: T) =>
+	schema.nullish().transform((value) => value ?? undefined);
+
 const searchFiltersSchema = z.object({
 	whereClause: z.record(z.any()),
-	orderBy: z.record(z.any()).optional(),
+	orderBy: absentIfNull(z.record(z.any())),
 	explanation: z.string(),
-	answer: z.string().optional(),
-	answerType: z.enum(["count", "statistical", "descriptive"]).optional(),
+	answer: absentIfNull(z.string()),
+	answerType: absentIfNull(z.enum(["count", "statistical", "descriptive"])),
 });
 
 export type SearchFilters = z.infer<typeof searchFiltersSchema> & {
@@ -38,17 +48,24 @@ const CLAUDE_EFFORT = "low";
 // against the real SYSTEM_PROMPT: 1.4s here vs 6.7s for grok-4.3, and
 // grok-4.5 returned assessedValue where appraisedValue was asked for.
 const GROK_MODEL = "grok-4.20-0309-non-reasoning";
+// gpt-6-luna reasons by default and rejects max_tokens (it takes
+// max_completion_tokens). At reasoning_effort "low" it answered the real
+// SYSTEM_PROMPT in 2.3s with ~112 reasoning tokens, vs 4.3s and ~416 at the
+// default. Priced like Haiku 5.5 ($0.10/$0.50 per MTok, models.dev).
+const OPENAI_MODEL = "gpt-6-luna";
+const OPENAI_REASONING_EFFORT = "low";
 const MAX_TOKENS = 1024;
 const ANTHROPIC_API_URL = "https://api.anthropic.com/v1/messages";
 // xAI exposes an OpenAI-compatible chat-completions surface, so the request
 // and response shapes below are unchanged from the previous OpenAI fallback.
 const XAI_API_URL = "https://api.x.ai/v1/chat/completions";
-// Total budget for parseNaturalLanguageQuery, shared across both providers
+const OPENAI_API_URL = "https://api.openai.com/v1/chat/completions";
+// Total budget for parseNaturalLanguageQuery, shared across every provider
 // rather than granted per call: a per-call timeout lets a slow Anthropic spend
 // the full budget and *then* hand a slow Grok another one, so the keyword
-// fallback would not start until 2x this value had elapsed. Sharing one signal
-// means an exhausted budget aborts Grok's fetch immediately, capping the whole
-// parse at this value.
+// fallback would not start until N x this value had elapsed. Sharing one
+// signal means an exhausted budget aborts the next fetch immediately, capping
+// the whole parse at this value.
 // Measured Grok latency: 0.54 s–10.6 s across four calls; one hung past 300 s.
 // 20 s clears the observed maximum with margin while bounding the whole parse.
 export const AI_PROVIDER_TIMEOUT_MS = 20_000;
@@ -58,7 +75,7 @@ const SYSTEM_PROMPT = `You are a database query generator for a property search 
 Available fields in the properties table:
 - propertyId (text): property ID from TCAD
 - name (text): owner name
-- propType (text): property type (e.g., "Residential", "Commercial", "Industrial")
+- propType (text): TCAD property type code, exactly one of "R" (real property: land and buildings, both homes and businesses), "P" (business personal property: equipment and inventory), "MH" (mobile home), "MN" (mineral interest). It does NOT say residential, commercial or industrial; never filter propType on those words.
 - city (text): city name
 - propertyAddress (text): full address
 - assessedValue (number): assessed value in dollars
@@ -80,6 +97,13 @@ Available fields in the properties table:
 - active, arbHearing (text): "Yes"/"No" flags (arbHearing = ARB protest)
 
 Fields from dba onward are null for rows not re-scraped since 2026-08-08 — mention this caveat in "explanation" when filtering on them.
+
+Residential, commercial and industrial are not recorded directly. When the query asks for one of them, approximate it with zoning prefixes using "startsWith" inside an "OR":
+- residential: "SF", "MF", "R-", "RR", "MH", "I-SF", "I-RR"
+- commercial: "CS", "GR", "LR", "LO", "GO", "CBD", "DMU", "CH", "MU-", "C-"
+- industrial: "LI", "MI", "IP"
+For example, commercial: {"OR": [{"zoning": {"startsWith": "CS"}}, {"zoning": {"startsWith": "GR"}}, ...]}. Combine it with the query's other conditions using "AND".
+When you do this, the "explanation" MUST say that the category is approximated from zoning codes, and that only about half of records have zoning, so many matching properties will be missing from the results.
 
 Generate a JSON response with these fields:
 1. "whereClause": Prisma where clause as JSON (use "contains" for text searches — do NOT include "mode": "insensitive", use "gte"/"lte" for number ranges)
@@ -118,13 +142,20 @@ export function sanitizeWhereClause(
 	return sanitized;
 }
 
-/** Which upstream actually answered — the primary or the fallback. */
-export type AiProvider = "anthropic" | "grok";
+/** Which upstream actually answered, in fallback order. */
+export type AiProvider = "anthropic" | "openai" | "grok";
 
 /** Human-readable provider names, for diagnostics that report the source. */
 export const AI_PROVIDER_LABELS: Record<AiProvider, string> = {
 	anthropic: "Anthropic (Claude)",
 	grok: "xAI (Grok)",
+	openai: "OpenAI (GPT)",
+};
+
+const PROVIDER_MODELS: Record<AiProvider, string> = {
+	anthropic: CLAUDE_MODEL,
+	grok: GROK_MODEL,
+	openai: OPENAI_MODEL,
 };
 
 interface ProviderResult {
@@ -141,37 +172,103 @@ export interface ParsedQuery extends ProviderResult {
 	provider: AiProvider;
 }
 
+/** A provider without a key is skipped, so every key is optional. */
+export interface ProviderKeys {
+	anthropic?: string;
+	openai?: string;
+	grok?: string;
+}
+
+type ProviderCall = (
+	query: string,
+	apiKey: string,
+	signal: AbortSignal,
+) => Promise<ProviderResult>;
+
+const PROVIDER_CHAIN: ReadonlyArray<[AiProvider, ProviderCall]> = [
+	["anthropic", callAnthropicAPI],
+	["openai", callOpenAIAPI],
+	["grok", callGrokAPI],
+];
+
 export async function parseNaturalLanguageQuery(
 	query: string,
-	anthropicKey: string,
-	grokKey?: string,
+	keys: ProviderKeys,
 ): Promise<ParsedQuery> {
-	// One deadline shared by both providers — see AI_PROVIDER_TIMEOUT_MS.
+	// One deadline shared by every provider — see AI_PROVIDER_TIMEOUT_MS. A
+	// timed-out provider leaves no budget, so each later fetch aborts at once
+	// and the caller still reaches the keyword fallback.
 	const signal = AbortSignal.timeout(AI_PROVIDER_TIMEOUT_MS);
+	const chain = PROVIDER_CHAIN.filter(([provider]) => keys[provider]);
+	const failures: ProviderFailure[] = [];
+	let lastError: unknown = new Error("No AI provider key is configured");
 
-	// Try Anthropic first
+	// Any failure moves on to the next provider. An allow-list of statuses
+	// (401/402/429, 400 credit balance) once gated this, and it sent everything
+	// else (a 404 for a retired model, a 5xx, a network error, an unparseable
+	// reply) straight to a 503 while a funded fallback key sat unused. Each
+	// provider is a separate account, so no failure of one says anything about
+	// whether the next can answer.
+	for (const [index, [provider, call]] of chain.entries()) {
+		try {
+			return {
+				...(await call(query, keys[provider] as string, signal)),
+				provider,
+			};
+		} catch (err) {
+			lastError = err;
+			const failure = describeProviderFailure(provider, err);
+			failures.push(failure);
+			const next = chain[index + 1]?.[0];
+			if (next) logFallback(failure, next);
+		}
+	}
+
+	if (failures.length > 0) {
+		// Every provider failed: the caller degrades to keyword search. Log all
+		// the causes together, or the 503 has no explanation in the logs.
+		console.error({
+			event: "ai_provider_fallback_failed",
+			message: `All AI providers failed (${failures
+				.map((f) => `${f.provider}: ${f.reason}`)
+				.join(", ")}); degrading to keyword search`,
+			failures,
+		});
+	}
+	throw lastError;
+}
+
+/** A 200 whose body the provider call could not turn into SearchFilters. */
+class BadResponseError extends Error {
+	override name = "BadResponseError";
+}
+
+/** An error HTTP status from a provider, with its body for the logs. */
+class ProviderHttpError extends Error {
+	override name = "ProviderHttpError";
+	constructor(
+		label: string,
+		readonly status: number,
+		readonly body: string,
+	) {
+		super(`${label} API error ${status}: ${body}`);
+	}
+}
+
+function parseFilters(text: string, label: string): SearchFilters {
 	try {
+		const validated = searchFiltersSchema.parse(JSON.parse(text));
 		return {
-			...(await callAnthropicAPI(query, anthropicKey, signal)),
-			provider: "anthropic",
-		};
+			whereClause: validated.whereClause || {},
+			orderBy: validated.orderBy,
+			explanation: validated.explanation || "Search results",
+			answer: validated.answer,
+			answerType: validated.answerType,
+		} as SearchFilters;
 	} catch (err) {
-		// Any Anthropic failure falls back to Grok. An allow-list of statuses
-		// (401/402/429, 400 credit balance) used to gate this, and it left
-		// everything else (a 404 for a retired model, a 5xx, a network error,
-		// an unparseable reply) going straight to a 503 while a funded Grok key
-		// sat unused. Grok is a separate account, so no Anthropic failure says
-		// anything about whether Grok can answer. A timed-out Anthropic leaves
-		// no budget on the shared signal, so Grok's fetch aborts at once and
-		// the caller still reaches the keyword fallback.
-		if (!grokKey) throw err;
-		console.warn(
-			`Anthropic API failed (${getErrorMessage(err)}), falling back to Grok`,
+		throw new BadResponseError(
+			`Failed to parse ${label} response: ${getErrorMessage(err)}`,
 		);
-		return {
-			...(await callGrokAPI(query, grokKey, signal)),
-			provider: "grok",
-		};
 	}
 }
 
@@ -199,10 +296,11 @@ async function callAnthropicAPI(
 	});
 
 	if (!response.ok) {
-		const errText = await response.text();
-		const error = new Error(`Claude API error ${response.status}: ${errText}`);
-		(error as Error & { status?: number }).status = response.status;
-		throw error;
+		throw new ProviderHttpError(
+			"Claude",
+			response.status,
+			await response.text(),
+		);
 	}
 
 	const data = (await response.json()) as {
@@ -212,79 +310,197 @@ async function callAnthropicAPI(
 
 	const textBlock = data.content.find((b) => b.type === "text");
 	if (!textBlock) {
-		throw new Error("No text response from Claude");
+		throw new BadResponseError("No text response from Claude");
 	}
-
-	try {
-		const parsed = JSON.parse(textBlock.text);
-		const validated = searchFiltersSchema.parse(parsed);
-		return {
-			filters: {
-				whereClause: validated.whereClause || {},
-				orderBy: validated.orderBy,
-				explanation: validated.explanation || "Search results",
-				answer: validated.answer,
-				answerType: validated.answerType,
-			} as SearchFilters,
-			model: data.model,
-		};
-	} catch (err) {
-		throw new Error(`Failed to parse Claude response: ${getErrorMessage(err)}`);
-	}
+	return { filters: parseFilters(textBlock.text, "Claude"), model: data.model };
 }
 
-async function callGrokAPI(
-	query: string,
+/**
+ * xAI and OpenAI share the chat-completions shape; only the request options
+ * differ (gpt-6-luna rejects max_tokens and reasons unless told otherwise).
+ */
+async function callChatCompletions(
+	label: string,
+	url: string,
 	apiKey: string,
+	body: Record<string, unknown>,
+	query: string,
 	signal: AbortSignal,
 ): Promise<ProviderResult> {
-	const response = await fetch(XAI_API_URL, {
+	const response = await fetch(url, {
 		method: "POST",
 		headers: {
 			"Content-Type": "application/json",
 			Authorization: `Bearer ${apiKey}`,
 		},
 		body: JSON.stringify({
-			model: GROK_MODEL,
-			max_tokens: MAX_TOKENS,
+			...body,
 			messages: [
 				{ role: "system", content: SYSTEM_PROMPT },
 				{ role: "user", content: `User query: "${query}"` },
 			],
-			temperature: 0,
 		}),
 		signal,
 	});
 
 	if (!response.ok) {
-		const errText = await response.text();
-		throw new Error(`xAI API error ${response.status}: ${errText}`);
+		throw new ProviderHttpError(label, response.status, await response.text());
 	}
 
 	const data = (await response.json()) as {
-		choices: Array<{ message: { content: string } }>;
+		choices: Array<{ message: { content: string | null } }>;
 		model?: string;
 	};
 
-	const textBlock = data.choices[0];
-	if (!textBlock) {
-		throw new Error("No text response from Grok");
+	const content = data.choices[0]?.message?.content;
+	if (!content) {
+		throw new BadResponseError(`No text response from ${label}`);
 	}
+	return { filters: parseFilters(content, label), model: data.model };
+}
 
-	try {
-		const parsed = JSON.parse(textBlock.message.content);
-		const validated = searchFiltersSchema.parse(parsed);
-		return {
-			filters: {
-				whereClause: validated.whereClause || {},
-				orderBy: validated.orderBy,
-				explanation: validated.explanation || "Search results",
-				answer: validated.answer,
-				answerType: validated.answerType,
-			} as SearchFilters,
-			model: data.model,
-		};
-	} catch (err) {
-		throw new Error(`Failed to parse Grok response: ${getErrorMessage(err)}`);
+function callGrokAPI(
+	query: string,
+	apiKey: string,
+	signal: AbortSignal,
+): Promise<ProviderResult> {
+	return callChatCompletions(
+		"xAI",
+		XAI_API_URL,
+		apiKey,
+		{ model: GROK_MODEL, max_tokens: MAX_TOKENS, temperature: 0 },
+		query,
+		signal,
+	);
+}
+
+function callOpenAIAPI(
+	query: string,
+	apiKey: string,
+	signal: AbortSignal,
+): Promise<ProviderResult> {
+	return callChatCompletions(
+		"OpenAI",
+		OPENAI_API_URL,
+		apiKey,
+		{
+			model: OPENAI_MODEL,
+			max_completion_tokens: MAX_TOKENS,
+			reasoning_effort: OPENAI_REASONING_EFFORT,
+		},
+		query,
+		signal,
+	);
+}
+
+/**
+ * Why a provider call failed, as a value that log queries can filter on.
+ * credit_exhausted is the one that needs a person: it persists until someone
+ * adds credits, and the fallback hides it from users while it lasts.
+ */
+export type ProviderFailureReason =
+	| "credit_exhausted"
+	| "auth"
+	| "rate_limited"
+	| "model_not_found"
+	| "server_error"
+	| "timeout"
+	| "network"
+	| "bad_response"
+	| "unknown";
+
+export interface ProviderFailure {
+	provider: AiProvider;
+	reason: ProviderFailureReason;
+	status?: number;
+	model: string;
+	detail: string;
+}
+
+// Anthropic reports an exhausted credit balance as HTTP 400
+// invalid_request_error ("Your credit balance is too low..."), not 402.
+const CREDIT_BALANCE_ERROR = /credit balance/i;
+// OpenAI reports it as HTTP 429 with code "insufficient_quota", which would
+// otherwise read as a transient rate limit.
+const INSUFFICIENT_QUOTA_ERROR = /insufficient_quota/;
+// Error bodies can carry the whole upstream response; the start holds the
+// error type, message and request id, which is what a reader needs.
+const MAX_LOGGED_DETAIL = 300;
+
+function truncateDetail(detail: string): string {
+	return detail.length > MAX_LOGGED_DETAIL
+		? `${detail.slice(0, MAX_LOGGED_DETAIL)}…`
+		: detail;
+}
+
+function reasonForStatus(status: number, body: string): ProviderFailureReason {
+	if (status === 402) return "credit_exhausted";
+	if (status === 400 && CREDIT_BALANCE_ERROR.test(body)) {
+		return "credit_exhausted";
 	}
+	if (status === 429 && INSUFFICIENT_QUOTA_ERROR.test(body)) {
+		return "credit_exhausted";
+	}
+	if (status === 401 || status === 403) return "auth";
+	if (status === 404) return "model_not_found";
+	if (status === 429) return "rate_limited";
+	if (status >= 500) return "server_error";
+	return "unknown";
+}
+
+export function describeProviderFailure(
+	provider: AiProvider,
+	error: unknown,
+): ProviderFailure {
+	const base = {
+		provider,
+		model: PROVIDER_MODELS[provider],
+		detail: truncateDetail(getErrorMessage(error)),
+	};
+	if (error instanceof ProviderHttpError) {
+		return {
+			...base,
+			status: error.status,
+			reason: reasonForStatus(error.status, error.body),
+		};
+	}
+	if (error instanceof BadResponseError) {
+		return { ...base, reason: "bad_response" };
+	}
+	// AbortSignal.timeout() rejects with a DOMException named "TimeoutError".
+	// Checked structurally: DOMException is not guaranteed to subclass Error in
+	// every runtime, and the suite runs under Node while production is workerd.
+	const name =
+		typeof error === "object" && error !== null
+			? (error as { name?: unknown }).name
+			: undefined;
+	if (name === "TimeoutError") return { ...base, reason: "timeout" };
+	// fetch() rejects with a TypeError when the request never got a response.
+	if (error instanceof TypeError) return { ...base, reason: "network" };
+	return { ...base, reason: "unknown" };
+}
+
+function logFallback(failure: ProviderFailure, next: AiProvider): void {
+	const from = AI_PROVIDER_LABELS[failure.provider];
+	const to = AI_PROVIDER_LABELS[next];
+	const fields = {
+		event: "ai_provider_fallback",
+		from: failure.provider,
+		to: next,
+		...failure,
+	};
+	if (failure.reason === "credit_exhausted") {
+		// Logged at error level: unlike the other reasons this will not clear on
+		// its own, and every natural-language search skips this provider until
+		// someone adds credits.
+		console.error({
+			...fields,
+			message: `${from} credit balance exhausted; falling back to ${to} until credits are added`,
+		});
+		return;
+	}
+	console.warn({
+		...fields,
+		message: `${from} failed (${failure.reason}); falling back to ${to}`,
+	});
 }
