@@ -35,7 +35,7 @@ Net effect: `FTS_BM25_WEIGHTS` — tuned deliberately so owner name and address 
 
 Fix: preserve the SQL rank, either by re-sorting after `findMany` against the ranked id array, or by selecting the row data in the same ranked query instead of issuing a second `findMany`. The second is fewer round-trips but has to stay inside D1's 100-bound-param limit (see `FTS_MAX_PAGE_SIZE`). -- `workers/tcad-api/src/controllers/property.ts`, `workers/tcad-api/src/lib/keyword-search.ts`
 
-#### ~~T19: Natural-language search still 503s occasionally on large "how many" queries~~ [Done]
+#### T19: Natural-language search still 503s occasionally on large "how many" queries
 
 **Priority**: P2 | **Source**: production 503 triage (2026-12-18, commits 62bf2c8, 85de137)
 "how many unclaimed properties are there in Austin" returned 503 "Database query failed" about 1 request in 7. The main cause was the model writing `{ name: null }` on a required field, which Prisma rejects. 62bf2c8 now falls back to keyword search on that rejection, and the prompt forbids it. One 503 remained in the next 65 requests, and it is not that cause: 25 local runs of the same parser against production D1 all passed. Suspected but unconfirmed: D1 load, since each such request aggregates and groups about 170,000 Austin rows. 85de137 makes `onError` log the wrapped cause, which it did not before. Next step: catch one in `wrangler tail` or Sentry and read the cause. -- `workers/tcad-api/src/controllers/property.ts`, `workers/tcad-api/src/index.ts`
@@ -46,7 +46,11 @@ Fix: preserve the SQL rank, either by re-sorting after `findMany` against the ra
 - statistics are computed only for page 1, since the client never reads them on later pages, so paging costs 2 scans instead of 5;
 - one retry after 1.5–2 s on that error; a second failure returns 503 with `Retry-After: 5`, and an overload no longer deletes the query's cached filter.
 
-Not yet measured after a deploy: re-run the 35-request burst and compare it with 21/35.
+**Reopened 2026-12-19, after deploying it (version 6b9ff460)**: the same 35-request burst gave 13 × 503, down from 21. The requests were sent one at a time, not concurrently. 31 of the 35 needed the retry, and the log tail recorded 219 overload errors. Most failures were the broad Austin aggregates: average value of homes in Austin failed 4 of 5; how many properties in Austin and how many commercial properties in Austin each failed 3 of 5. Lake Drive and "unclaimed" passed 5 of 5. So one client issuing about one large search every 4 s is enough to saturate D1's window, and cutting scans is not sufficient. Next options:
+
+- precompute per-city statistics (a stats table refreshed by cron) so "how many … in Austin" never scans 170k rows;
+- serve aggregates from KV, keyed on the parsed filter;
+- check with `EXPLAIN QUERY PLAN` whether `orderBy: scrapedAt` with skip/take sorts every match on each page, and whether an index on `(is_latest, city)` helps the `equals` filters (`contains` cannot use it).
 
 #### ~~T20: Street searches miss TCAD's abbreviated address format~~ [Done]
 
