@@ -37,8 +37,8 @@ import {
 	scrapeRequestSchema,
 } from "../types/property.types";
 import {
-	D1_MAX_BOUND_PARAMS,
 	FTS_MAX_PAGE_SIZE,
+	PRISMA_D1_MAX_BIND_VALUES,
 	RESPONSE_CACHE_TTL_SECONDS,
 } from "../utils/constants";
 import { epochToISO, nowEpoch } from "../utils/epoch-dates";
@@ -57,8 +57,10 @@ interface EarlierYear {
 	assessed_value: number | null;
 }
 
-// Ids per lookup: D1 allows 100 bound parameters, and isLatest takes one.
-const EARLIER_YEARS_CHUNK = D1_MAX_BOUND_PARAMS - 1;
+// Ids per lookup: Prisma's D1 adapter binds at most 98 values, and isLatest
+// takes one. At D1_MAX_BOUND_PARAMS - 1 (99) every search page of 98 rows,
+// the default size, failed with "too many SQL variables" (2026-12-19).
+const EARLIER_YEARS_CHUNK = PRISMA_D1_MAX_BIND_VALUES - 1;
 
 /**
  * Earlier roll years of the given properties, newest first. Search returns

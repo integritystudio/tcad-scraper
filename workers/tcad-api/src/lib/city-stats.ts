@@ -18,16 +18,16 @@
  */
 import type { Prisma } from "@prisma/client";
 import type { AnswerStatistics } from "../types/property.types";
-import { D1_MAX_BOUND_PARAMS } from "../utils/constants";
+import { PRISMA_D1_MAX_BIND_VALUES } from "../utils/constants";
 import { citiesOf } from "./city-aliases";
 
 /**
  * Most city values the rewritten `IN` lists of one where clause may bind
- * together. D1 allows 100 bound parameters a query, and the search adds
+ * together. Prisma's D1 adapter binds at most 98 values a query, and the search adds
  * is_latest, paging and the model's other conditions. Variant expansion that
  * would push the total past this keeps the values matched directly instead.
  */
-export const CITY_IN_MAX_VALUES = D1_MAX_BOUND_PARAMS - 20;
+export const CITY_IN_MAX_VALUES = PRISMA_D1_MAX_BIND_VALUES - 18;
 
 export interface CityStatsRow {
 	city: string;

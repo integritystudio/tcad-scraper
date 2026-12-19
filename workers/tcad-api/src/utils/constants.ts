@@ -29,6 +29,10 @@ export const DEDUPE_KV_CHUNK_SIZE = 2_000;
 // batch() call of UPSERT_CHUNK_SIZE statements, so the subrequest budget
 // is unchanged.
 export const D1_MAX_BOUND_PARAMS = 100;
+// Queries built by Prisma are held to less: @prisma/adapter-d1 reports
+// maxBindValues 98 (MAX_BIND_VALUES in its dist), and a findMany binding 99
+// values fails with "D1_ERROR: too many SQL variables" (2026-12-19).
+export const PRISMA_D1_MAX_BIND_VALUES = 98;
 export const UPSERT_COLUMNS = 88;
 export const UPSERT_MICRO_CHUNK_SIZE = Math.floor(
 	D1_MAX_BOUND_PARAMS / UPSERT_COLUMNS,
