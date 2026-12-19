@@ -100,7 +100,14 @@ app.onError((err, c) => {
 		// expose=true (the default below 500) means a well-understood,
 		// client-facing error — not worth a Sentry event.
 		if (!err.expose) {
-			console.error("Unhandled error:", err);
+			// The cause is the actual failure ("Database query failed" wraps a
+			// Prisma or D1 error); without it the log line cannot be diagnosed.
+			console.error("Unhandled error:", err, {
+				cause:
+					err.cause instanceof Error
+						? `${err.cause.name}: ${err.cause.message}`
+						: err.cause,
+			});
 			Sentry.captureException(err);
 		}
 		return c.json(
