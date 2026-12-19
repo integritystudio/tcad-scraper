@@ -210,6 +210,66 @@ describe("POST /api/properties/search — keyword fallback", () => {
 		expect(res.headers.get("Cache-Control") ?? "").not.toContain("no-store");
 	});
 
+	// 2026-12-18: for "unclaimed" the model sometimes wrote { name: null }.
+	// `name` is required, so Prisma rejected the query before it reached D1 and
+	// the route answered 503 "Database query failed" about 1 request in 7.
+	describe("when Prisma rejects the AI's filter", () => {
+		const prismaRejects = () => {
+			const err = new Error("Argument `name` is missing.");
+			err.name = "PrismaClientValidationError";
+			return err;
+		};
+
+		beforeEach(() => {
+			vi.mocked(parseNaturalLanguageQuery).mockResolvedValueOnce({
+				filters: {
+					whereClause: { name: null } as never,
+					explanation: "Properties with no owner name",
+					answer: "There are {count} unclaimed properties",
+				},
+				provider: "anthropic",
+			});
+			mockQueryRaw.mockImplementation((...args: unknown[]) => {
+				const sql = Array.from(args[0] as TemplateStringsArray).join("?");
+				return Promise.resolve(
+					sql.includes("COUNT(*)") ? [{ total: 1 }] : [{ id: "prop-1" }],
+				);
+			});
+		});
+
+		it("answers with the keyword search instead of a 503", async () => {
+			mockFindMany.mockRejectedValueOnce(prismaRejects()).mockResolvedValue([]);
+
+			const res = await app.request(
+				"/api/properties/search?query=unclaimed%20properties%20in%20Austin",
+				{ method: "GET" },
+				TEST_ENV,
+			);
+
+			expect(res.status).toBe(200);
+			const body = (await res.json()) as {
+				query: { explanation: string; answer?: string };
+			};
+			expect(body.query.explanation).toContain("Keyword search");
+			// The AI's answer template described the rejected filter, not these rows.
+			expect(body.query.answer).toBeUndefined();
+			expect(capturedWhere).toMatchObject({
+				isLatest: true,
+				id: { in: ["prop-1"] },
+			});
+			// Degraded, so the edge must not cache it.
+			expect(res.headers.get("Cache-Control")).toContain("no-store");
+		});
+
+		it("still 503s when the database itself fails", async () => {
+			mockFindMany.mockRejectedValue(new Error("D1_ERROR: overloaded"));
+
+			const res = await searchRequest();
+
+			expect(res.status).toBe(503);
+		});
+	});
+
 	it("degrades to tokenized contains filters when the FTS table is unavailable", async () => {
 		mockQueryRaw.mockRejectedValue(new Error("no such table: properties_fts"));
 

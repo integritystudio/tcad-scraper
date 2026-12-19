@@ -97,6 +97,7 @@ Available fields in the properties table:
 - active, arbHearing (text): "Yes"/"No" flags (arbHearing = ARB protest)
 
 Fields from dba onward are null for rows not re-scraped since 2026-08-08 — mention this caveat in "explanation" when filtering on them.
+name, propType, propertyAddress, propertyId and appraisedValue always have a value: never compare them to null (no {"name": null} or {"name": {"equals": null}}). To find a missing name or address, use {"equals": ""}. Only the nullable fields (everything else) may be compared to null.
 
 Residential, commercial and industrial are not recorded directly. When the query asks for one of them, approximate it with zoning prefixes using "startsWith" inside an "OR":
 - residential: "SF", "MF", "R-", "RR", "MH", "I-SF", "I-RR"

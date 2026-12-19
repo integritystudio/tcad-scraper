@@ -202,26 +202,11 @@ const runNaturalLanguageSearch = async (
 	// providers may recover before the cache entry expires.
 	let wasDegraded = false;
 
-	try {
-		const { filters: parsed } = await parseNaturalLanguageQuery(query, {
-			anthropic: c.env.ANTHROPIC_API_KEY,
-			openai: c.env.OPENAI_API_KEY,
-			grok: c.env.XAI_API_KEY,
-		});
-		whereClause = sanitizeWhereClause(
-			parsed.whereClause,
-		) as Prisma.PropertyWhereInput;
-		orderBy = parsed.orderBy;
-		explanation = parsed.explanation;
-		answer = parsed.answer;
-		answerType = parsed.answerType;
-	} catch (err) {
+	// Degrade to FTS5 keyword search: used when no AI provider answers, and
+	// when the filter a provider wrote is one Prisma rejects.
+	const useKeywordFallback = async (reason: string) => {
 		wasDegraded = true;
-		// No AI provider reachable (e.g. exhausted credits on both Anthropic
-		// and xAI) — degrade to FTS5 keyword search instead of failing.
-		console.warn(
-			`AI query parsing failed, using keyword fallback: ${getErrorMessage(err)}`,
-		);
+		console.warn(`${reason}, using keyword fallback`);
 		const { searchKeywordFallback } = await import("../lib/keyword-search");
 		// Still clamped: the schema allows an explicit limit up to MAX_QUERY_LIMIT,
 		// which a single FTS page cannot serve.
@@ -243,141 +228,185 @@ const runNaturalLanguageSearch = async (
 		answer = undefined;
 		answerType = undefined;
 		ftsPrecomputedTotal = fallback.precomputedTotal;
-	}
-
-	// Every roll year, but only each property's latest record, so a property
-	// held for both 2025 and 2026 counts once (its 2026 values) and one held
-	// for a single year still appears. Earlier years ride along per result.
-	const latestClause: Prisma.PropertyWhereInput = {
-		...whereClause,
-		isLatest: true,
 	};
 
-	// Rows this request can actually serve. The FTS fallback returns a single
-	// SQL page, so it cannot honour a limit above FTS_MAX_PAGE_SIZE; every other
-	// path pages in Prisma at the requested limit. Reported as `pagination.limit`
-	// so a client paging on it steps by what it received — echoing the requested
-	// value instead skipped ranks FTS_MAX_PAGE_SIZE..limit-1 of every page (T15).
-	const effectiveLimit =
-		ftsPrecomputedTotal === undefined
-			? Math.min(limit, MAX_QUERY_LIMIT)
-			: Math.min(limit, FTS_MAX_PAGE_SIZE);
-
 	try {
-		// When the FTS fallback ran SQL pagination, the returned ids are already
-		// the correct page and the total was pre-computed — skip Prisma's count
-		// and do not re-apply skip/take (which would paginate within the page).
-		const [properties, total] = await Promise.all([
-			prisma.property.findMany({
-				where: latestClause,
-				orderBy: orderBy || { scrapedAt: "desc" },
-				...(ftsPrecomputedTotal === undefined
-					? { skip: offset, take: effectiveLimit }
-					: {}),
-			}),
-			ftsPrecomputedTotal !== undefined
-				? Promise.resolve(ftsPrecomputedTotal)
-				: prisma.property.count({ where: latestClause }),
-		]);
+		const { filters: parsed } = await parseNaturalLanguageQuery(query, {
+			anthropic: c.env.ANTHROPIC_API_KEY,
+			openai: c.env.OPENAI_API_KEY,
+			grok: c.env.XAI_API_KEY,
+		});
+		whereClause = sanitizeWhereClause(
+			parsed.whereClause,
+		) as Prisma.PropertyWhereInput;
+		orderBy = parsed.orderBy;
+		explanation = parsed.explanation;
+		answer = parsed.answer;
+		answerType = parsed.answerType;
+	} catch (err) {
+		// No AI provider reachable (e.g. exhausted credits on every provider).
+		await useKeywordFallback(
+			`AI query parsing failed (${getErrorMessage(err)})`,
+		);
+	}
 
-		let statistics: AnswerStatistics | undefined;
-		let formattedAnswer: string | undefined;
+	const respond = async () => {
+		// Every roll year, but only each property's latest record, so a property
+		// held for both 2025 and 2026 counts once (its 2026 values) and one held
+		// for a single year still appears. Earlier years ride along per result.
+		const latestClause: Prisma.PropertyWhereInput = {
+			...whereClause,
+			isLatest: true,
+		};
 
-		if (answer && total > 0) {
-			const [aggregates, cityStats, typeStats] = await Promise.all([
-				prisma.property.aggregate({
+		// Rows this request can actually serve. The FTS fallback returns a single
+		// SQL page, so it cannot honour a limit above FTS_MAX_PAGE_SIZE; every other
+		// path pages in Prisma at the requested limit. Reported as `pagination.limit`
+		// so a client paging on it steps by what it received — echoing the requested
+		// value instead skipped ranks FTS_MAX_PAGE_SIZE..limit-1 of every page (T15).
+		const effectiveLimit =
+			ftsPrecomputedTotal === undefined
+				? Math.min(limit, MAX_QUERY_LIMIT)
+				: Math.min(limit, FTS_MAX_PAGE_SIZE);
+
+		try {
+			// When the FTS fallback ran SQL pagination, the returned ids are already
+			// the correct page and the total was pre-computed — skip Prisma's count
+			// and do not re-apply skip/take (which would paginate within the page).
+			const [properties, total] = await Promise.all([
+				prisma.property.findMany({
 					where: latestClause,
-					_avg: { appraisedValue: true },
-					_sum: { appraisedValue: true },
-					_min: { appraisedValue: true },
-					_max: { appraisedValue: true },
+					orderBy: orderBy || { scrapedAt: "desc" },
+					...(ftsPrecomputedTotal === undefined
+						? { skip: offset, take: effectiveLimit }
+						: {}),
 				}),
-				prisma.property.groupBy({
-					by: ["city"],
-					where: { ...latestClause, city: { not: null } },
-					_count: true,
-					orderBy: { _count: { city: "desc" } },
-					take: 1,
-				}),
-				prisma.property.groupBy({
-					by: ["propType"],
-					where: latestClause,
-					_count: true,
-					orderBy: { _count: { propType: "desc" } },
-					take: 5,
-				}),
+				ftsPrecomputedTotal !== undefined
+					? Promise.resolve(ftsPrecomputedTotal)
+					: prisma.property.count({ where: latestClause }),
 			]);
 
-			statistics = {
-				avgValue: aggregates._avg.appraisedValue ?? undefined,
-				totalValue: aggregates._sum.appraisedValue ?? undefined,
-				priceRange:
-					aggregates._min.appraisedValue !== null &&
-					aggregates._max.appraisedValue !== null
-						? {
-								min: aggregates._min.appraisedValue,
-								max: aggregates._max.appraisedValue,
-							}
-						: undefined,
-				topCity:
-					cityStats.length > 0 && cityStats[0].city
-						? { name: cityStats[0].city, count: cityStats[0]._count }
-						: undefined,
-				propertyTypes: typeStats.map((t) => ({
-					type: t.propType,
-					count: t._count,
+			let statistics: AnswerStatistics | undefined;
+			let formattedAnswer: string | undefined;
+
+			if (answer && total > 0) {
+				const [aggregates, cityStats, typeStats] = await Promise.all([
+					prisma.property.aggregate({
+						where: latestClause,
+						_avg: { appraisedValue: true },
+						_sum: { appraisedValue: true },
+						_min: { appraisedValue: true },
+						_max: { appraisedValue: true },
+					}),
+					prisma.property.groupBy({
+						by: ["city"],
+						where: { ...latestClause, city: { not: null } },
+						_count: true,
+						orderBy: { _count: { city: "desc" } },
+						take: 1,
+					}),
+					prisma.property.groupBy({
+						by: ["propType"],
+						where: latestClause,
+						_count: true,
+						orderBy: { _count: { propType: "desc" } },
+						take: 5,
+					}),
+				]);
+
+				statistics = {
+					avgValue: aggregates._avg.appraisedValue ?? undefined,
+					totalValue: aggregates._sum.appraisedValue ?? undefined,
+					priceRange:
+						aggregates._min.appraisedValue !== null &&
+						aggregates._max.appraisedValue !== null
+							? {
+									min: aggregates._min.appraisedValue,
+									max: aggregates._max.appraisedValue,
+								}
+							: undefined,
+					topCity:
+						cityStats.length > 0 && cityStats[0].city
+							? { name: cityStats[0].city, count: cityStats[0]._count }
+							: undefined,
+					propertyTypes: typeStats.map((t) => ({
+						type: t.propType,
+						count: t._count,
+					})),
+				};
+
+				formattedAnswer = answer
+					.replace("{count}", total.toLocaleString())
+					.replace(
+						"{totalValue}",
+						statistics.totalValue
+							? new Intl.NumberFormat("en-US", {
+									style: "currency",
+									currency: "USD",
+									maximumFractionDigits: 0,
+								}).format(statistics.totalValue)
+							: "$0",
+					);
+			}
+
+			const earlierYears = await loadEarlierYears(
+				prisma,
+				properties.map((p) => p.propertyId),
+			);
+
+			// Prevent hono/cache from storing a degraded (keyword-fallback) response
+			// for the full TTL. The AI providers may recover before the cache entry
+			// expires; serving a no-store response lets the next request retry them.
+			if (wasDegraded) {
+				c.header("Cache-Control", "no-store");
+			}
+
+			return c.json({
+				data: properties.map((p) => ({
+					...transformPropertyToSnakeCase(p),
+					earlier_years: earlierYears.get(p.propertyId) ?? [],
 				})),
-			};
-
-			formattedAnswer = answer
-				.replace("{count}", total.toLocaleString())
-				.replace(
-					"{totalValue}",
-					statistics.totalValue
-						? new Intl.NumberFormat("en-US", {
-								style: "currency",
-								currency: "USD",
-								maximumFractionDigits: 0,
-							}).format(statistics.totalValue)
-						: "$0",
-				);
+				pagination: {
+					total,
+					limit: effectiveLimit,
+					offset,
+					hasMore: offset + properties.length < total,
+				},
+				query: {
+					original: query,
+					explanation,
+					answer: formattedAnswer,
+					answerType: answerType as AnswerType | undefined,
+					statistics,
+				},
+			});
+		} catch (err) {
+			throw unavailable("Database query failed", { cause: err });
 		}
+	};
 
-		const earlierYears = await loadEarlierYears(
-			prisma,
-			properties.map((p) => p.propertyId),
-		);
-
-		// Prevent hono/cache from storing a degraded (keyword-fallback) response
-		// for the full TTL. The AI providers may recover before the cache entry
-		// expires; serving a no-store response lets the next request retry them.
-		if (wasDegraded) {
-			c.header("Cache-Control", "no-store");
-		}
-
-		return c.json({
-			data: properties.map((p) => ({
-				...transformPropertyToSnakeCase(p),
-				earlier_years: earlierYears.get(p.propertyId) ?? [],
-			})),
-			pagination: {
-				total,
-				limit: effectiveLimit,
-				offset,
-				hasMore: offset + properties.length < total,
-			},
-			query: {
-				original: query,
-				explanation,
-				answer: formattedAnswer,
-				answerType: answerType as AnswerType | undefined,
-				statistics,
-			},
-		});
+	try {
+		return await respond();
 	} catch (err) {
-		throw unavailable("Database query failed", { cause: err });
+		// The model wrote a filter Prisma rejects before it reaches D1 — e.g.
+		// `{ name: null }` for "unclaimed" when `name` is required, which 503'd
+		// about 1 request in 7 for that query (2026-12-18). The question is
+		// still answerable by keyword, so answer it that way, not with a 503.
+		const cause = err instanceof Error ? err.cause : undefined;
+		if (!wasDegraded && isPrismaValidationError(cause)) {
+			await useKeywordFallback(
+				`AI filter rejected by Prisma (${getErrorMessage(cause).slice(-200)})`,
+			);
+			return respond();
+		}
+		throw err;
 	}
 };
+
+/** Prisma's client-side rejection of a malformed query (never reaches D1). */
+function isPrismaValidationError(err: unknown): boolean {
+	return err instanceof Error && err.name === "PrismaClientValidationError";
+}
 
 // POST /search — natural language search (Claude AI)
 app.post("/search", validateBody(naturalLanguageSearchSchema), async (c) => {
