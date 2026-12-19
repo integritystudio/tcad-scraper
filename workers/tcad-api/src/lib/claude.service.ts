@@ -110,7 +110,11 @@ Generate a JSON response with these fields:
 1. "whereClause": Prisma where clause as JSON (use "contains" for text searches — do NOT include "mode": "insensitive", use "gte"/"lte" for number ranges)
 2. "orderBy": Prisma orderBy clause (optional)
 3. "explanation": Brief explanation of what you're searching for
-4. "answer": (REQUIRED for quantitative questions) Natural language answer template using {count} and {totalValue} placeholders
+4. "answer": (REQUIRED for quantitative questions) Natural language answer template. Placeholders:
+   - {count}: the number of matching PROPERTIES. It never counts anything else.
+   - {totalValue}: total appraised value of the matching properties.
+   - {cityCount}: distinct city names among the matching properties; {majorCityCount}: those with at least 100 properties. Use these for "how many cities" questions, with a whereClause of {}, and say that the other names are mostly misspellings and variants: "There are {majorCityCount} cities with at least 100 properties; {cityCount} distinct city names appear in the records, most of the rest misspellings and variants."
+   No other distinct count (owners, ZIP codes, streets…) is available. For one, do not use {count}; say in "answer" that the count is not available, and search for the matching properties instead.
 5. "answerType": One of "count", "statistical", or "descriptive"
 
 Respond with ONLY valid JSON, no markdown fences.`;

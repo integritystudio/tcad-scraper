@@ -7,6 +7,11 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import MIGRATION from "../../../prisma/migrations/0007_city_stats.sql?raw";
 import {
+	CITY_IN_MAX_VALUES,
+	type CityStatsRow,
+	countCities,
+	expandCityVariants,
+	MAJOR_CITY_MIN_PROPERTIES,
 	planCityFilter,
 	refreshCityStats,
 	statisticsFromCityRows,
@@ -125,14 +130,49 @@ describe("planCityFilter", () => {
 		]);
 	});
 
-	it("keeps equals case-sensitive, as Prisma does on SQLite", async () => {
+	it("matches equals case-sensitively, then adds the city's other spellings", async () => {
 		const { d1: db } = await seeded();
+		// Prisma's equals is case-sensitive on SQLite, so "austin" matches no
+		// row directly; its canonical spelling, AUSTIN, still resolves.
 		expect(
 			(await planCityFilter(db, { city: { equals: "austin" } })).whereClause,
-		).toEqual({ city: { equals: "austin" } });
+		).toEqual({ city: { in: ["AUSTIN"] } });
 		expect((await planCityFilter(db, { city: "AUSTIN" })).whereClause).toEqual({
 			city: { in: ["AUSTIN"] },
 		});
+		// No row is LAKEWAY or a spelling of it: the filter stays as written.
+		expect(
+			(await planCityFilter(db, { city: { equals: "Lakeway" } })).whereClause,
+		).toEqual({ city: { equals: "Lakeway" } });
+	});
+
+	it("adds misspelled and space variants of every matched city", async () => {
+		const t = await seeded();
+		t.add("PLFUGERVILLE", "R", 10);
+		t.add("PFLUGERVILLE ", "R", 20);
+		t.add("PFLUGERVILLE ISD", "R", 30); // a district, not a variant
+		t.add("AUSITN", "R", 40);
+		await refreshCityStats(t.d1);
+
+		const plan = await planCityFilter(t.d1, {
+			city: { contains: "Pflugerville" },
+		});
+		const cities = (plan.whereClause.city as { in: string[] }).in.sort();
+		// contains matches the ISD row directly; the expansion adds PLFUGERVILLE.
+		expect(cities).toEqual([
+			"PFLUGERVILLE",
+			"PFLUGERVILLE ",
+			"PFLUGERVILLE ISD",
+			"PLFUGERVILLE",
+		]);
+		expect(plan.cityOnlyRows).toHaveLength(4);
+
+		// A misspelled query finds the city and its other spellings.
+		const typo = await planCityFilter(t.d1, { city: { equals: "AUSITN" } });
+		expect((typo.whereClause.city as { in: string[] }).in.sort()).toEqual([
+			"AUSITN",
+			"AUSTIN",
+		]);
 	});
 
 	it("takes % and _ in the operand literally", async () => {
@@ -224,5 +264,98 @@ describe("statisticsFromCityRows", () => {
 				{ type: "P", count: 1 },
 			],
 		});
+	});
+});
+
+describe("countCities", () => {
+	it("folds case, whitespace and misspellings, and drops blanks", () => {
+		expect(
+			countCities([
+				{ city: "AUSTIN", count: 160_750 },
+				{ city: "AUSTIN ", count: 247 },
+				{ city: "austin", count: 3 },
+				{ city: " ", count: 594 },
+				{ city: null, count: 10 },
+				{ city: "AUSITN", count: 34 },
+				{ city: "MANOR", count: 6_174 },
+			]),
+		).toEqual({ cityCount: 2, majorCityCount: 2 });
+	});
+
+	it("counts a combined value toward each city it names", () => {
+		expect(
+			countCities([
+				{ city: "LAKEWAY", count: 99 },
+				{ city: "LAKEWAY/BEE CAVE", count: 1 },
+			]),
+		).toEqual({ cityCount: 2, majorCityCount: 1 });
+	});
+
+	it("counts a name as major at exactly the threshold", () => {
+		expect(
+			countCities([{ city: "X", count: MAJOR_CITY_MIN_PROPERTIES }]),
+		).toEqual({ cityCount: 1, majorCityCount: 1 });
+	});
+});
+
+describe("expandCityVariants", () => {
+	const row = (city: string): CityStatsRow => ({
+		city,
+		property_count: 1,
+		total_value: 0,
+		min_value: 0,
+		max_value: 0,
+		prop_types: "[]",
+	});
+
+	it("keeps the direct matches when the expansion would not fit in one IN list", () => {
+		const matched = [row("AUSTIN")];
+		const all = [
+			...matched,
+			...Array.from({ length: CITY_IN_MAX_VALUES }, (_, i) =>
+				row(`AUSTIN${" ".repeat(i + 1)}`),
+			),
+		];
+		expect(expandCityVariants(matched, all, "Austin")).toBe(matched);
+	});
+
+	it("returns a combined value under each city it names, without widening to the others", () => {
+		const all = [
+			row("LAKEWAY"),
+			row("BEE CAVE"),
+			row("LAKEWAY/BEE CAVE"),
+			row("KYLE"),
+			row("DEL VALLE/BUDA/CREED/WEBB/KYL"),
+		];
+		const cities = (matched: CityStatsRow[], text: string) =>
+			expandCityVariants(matched, all, text)
+				.map((r) => r.city)
+				.sort();
+
+		expect(cities([row("BEE CAVE")], "BEE CAVE")).toEqual([
+			"BEE CAVE",
+			"LAKEWAY/BEE CAVE",
+		]);
+		// contains "Lakeway" matches the combined row directly; Bee Cave stays out.
+		expect(
+			cities([row("LAKEWAY"), row("LAKEWAY/BEE CAVE")], "Lakeway"),
+		).toEqual(["LAKEWAY", "LAKEWAY/BEE CAVE"]);
+		// An abbreviation inside a combined value: KYL is Kyle.
+		expect(cities([row("KYLE")], "Kyle")).toEqual([
+			"DEL VALLE/BUDA/CREED/WEBB/KYL",
+			"KYLE",
+		]);
+	});
+
+	it("expands only within the budget it is given", () => {
+		const matched = [row("AUSTIN")];
+		const all = [...matched, row("AUSITN"), row("AUSTN")];
+		expect(expandCityVariants(matched, all, "Austin", 3)).toHaveLength(3);
+		expect(expandCityVariants(matched, all, "Austin", 2)).toBe(matched);
+	});
+
+	it("does not treat blank values as a city", () => {
+		const all = [row("AUSTIN"), row(" "), row("")];
+		expect(expandCityVariants([], all, " ").map((r) => r.city)).toEqual([]);
 	});
 });

@@ -18,6 +18,16 @@
  */
 import type { Prisma } from "@prisma/client";
 import type { AnswerStatistics } from "../types/property.types";
+import { D1_MAX_BOUND_PARAMS } from "../utils/constants";
+import { citiesOf } from "./city-aliases";
+
+/**
+ * Most city values the rewritten `IN` lists of one where clause may bind
+ * together. D1 allows 100 bound parameters a query, and the search adds
+ * is_latest, paging and the model's other conditions. Variant expansion that
+ * would push the total past this keeps the values matched directly instead.
+ */
+export const CITY_IN_MAX_VALUES = D1_MAX_BOUND_PARAMS - 20;
 
 export interface CityStatsRow {
 	city: string;
@@ -123,7 +133,42 @@ export interface CityPlan {
 }
 
 /**
- * Rewrite city filters into indexed `IN` lists. Walks AND/OR/NOT, the only
+ * Add every city_stats row that spells the same city as `matched` or as the
+ * filter text, or names it among several (city-aliases): "Bee Cave" then also
+ * finds LAKEWAY/BEE CAVE, and "Pflugerville" the 167
+ * properties filed under PLUGERVILLE, PLFUGERVILLE and 32 other misspellings,
+ * and an `equals: "Austin"` the 160,750 filed as AUSTIN, not just the 10 as
+ * "Austin". Returns `matched` unchanged if the expansion has more than
+ * `budget` rows.
+ */
+export function expandCityVariants(
+	matched: CityStatsRow[],
+	all: CityStatsRow[],
+	text: string,
+	budget = CITY_IN_MAX_VALUES,
+): CityStatsRow[] {
+	// Only single-city values set the target. A combined value the filter
+	// matched ("Lakeway" -> LAKEWAY/BEE CAVE) is kept, but must not widen the
+	// search to every Bee Cave property.
+	const cities = new Set(
+		[...matched.map((r) => r.city), text]
+			.map(citiesOf)
+			.filter((c) => c.length === 1)
+			.map(([c]) => c),
+	);
+	const seen = new Set(matched.map((r) => r.city));
+	const expanded = [
+		...matched,
+		...all.filter(
+			(r) => !seen.has(r.city) && citiesOf(r.city).some((c) => cities.has(c)),
+		),
+	];
+	return expanded.length <= budget ? expanded : matched;
+}
+
+/**
+ * Rewrite city filters into indexed `IN` lists, including misspelled variants
+ * of the cities matched. Walks AND/OR/NOT, the only
  * places the search prompt nests conditions. Leaves a filter as written when
  * city_stats is empty or missing, or holds no matching city — the cron may
  * not have run since that city was scraped.
@@ -133,11 +178,30 @@ export async function planCityFilter(
 	whereClause: Prisma.PropertyWhereInput,
 ): Promise<CityPlan> {
 	let statsAvailable = true;
+	let allRows: CityStatsRow[] | undefined;
+	// Shared by every city filter in the clause: "Austin or Pflugerville"
+	// expands to 71 + 44 values, past D1's limit for one query.
+	let budget = CITY_IN_MAX_VALUES;
 	const resolve = async (value: unknown): Promise<CityStatsRow[] | null> => {
 		const condition = cityCondition(value);
 		if (!condition || !statsAvailable) return null;
 		try {
-			const rows = await matchCities(db, condition);
+			// ~400 rows; read once per plan, only when a filter names a city.
+			allRows ??= (
+				await db
+					.prepare(
+						`SELECT city, property_count, total_value, min_value, max_value, prop_types
+						   FROM city_stats`,
+					)
+					.all<CityStatsRow>()
+			).results;
+			const rows = expandCityVariants(
+				await matchCities(db, condition),
+				allRows,
+				condition.text,
+				budget,
+			);
+			budget -= rows.length;
 			return rows.length > 0 ? rows : null;
 		} catch {
 			// Table missing (migration not applied) or D1 busy: skip the rewrite.
@@ -238,4 +302,37 @@ function parsePropTypes(json: string): Array<{ type: string; count: number }> {
 	} catch {
 		return [];
 	}
+}
+
+/**
+ * A city name needs this many properties to count as a real city in
+ * `majorCityCount`. TCAD's city field is free text: of 399 distinct values
+ * (2026-12-19), 28 had 100+ properties and 349 had fewer than 10, mostly
+ * misspellings and stray spaces ("AUSITN", "AUSTIN ", " ").
+ */
+export const MAJOR_CITY_MIN_PROPERTIES = 100;
+
+export interface CityCounts {
+	/** Distinct non-blank cities, with misspellings and variants folded. */
+	cityCount: number;
+	/** Of those, the names with at least MAJOR_CITY_MIN_PROPERTIES properties. */
+	majorCityCount: number;
+}
+
+/** Count distinct cities from per-city property counts. */
+export function countCities(
+	rows: Array<{ city: string | null; count: number }>,
+): CityCounts {
+	const byName = new Map<string, number>();
+	for (const { city, count } of rows) {
+		// A combined value counts toward each city it names, not as its own.
+		for (const name of citiesOf(city)) {
+			byName.set(name, (byName.get(name) ?? 0) + count);
+		}
+	}
+	let majorCityCount = 0;
+	for (const n of byName.values()) {
+		if (n >= MAJOR_CITY_MIN_PROPERTIES) majorCityCount++;
+	}
+	return { cityCount: byName.size, majorCityCount };
 }

@@ -16,7 +16,9 @@ import { TIME_MS } from "../../../../utils/units";
 import type { AppEnv } from "../bindings";
 import { statisticsFromGroups } from "../lib/answer-statistics";
 import {
+	type CityCounts,
 	type CityStatsRow,
+	countCities,
 	planCityFilter,
 	statisticsFromCityRows,
 } from "../lib/city-stats";
@@ -361,7 +363,6 @@ const runNaturalLanguageSearch = async (
 
 				if (total > 0) {
 					statistics = fromGroups.statistics;
-
 					formattedAnswer = formatAnswer(answer, total, statistics);
 				}
 			} else {
@@ -371,6 +372,29 @@ const runNaturalLanguageSearch = async (
 						? Promise.resolve(ftsPrecomputedTotal)
 						: prisma.property.count({ where: latestClause }),
 				]);
+			}
+
+			// "How many cities" counts distinct city names, which no row total
+			// can answer: before {cityCount} existed the model wrote
+			// "{count} distinct cities" and reported 253,757 properties as
+			// cities (2026-12-19). Read only when the template asks for it.
+			if (formattedAnswer && CITY_COUNT_PLACEHOLDER.test(formattedAnswer)) {
+				// No filter: city_stats holds every city, so skip the full scan.
+				const statsRows =
+					cityOnlyRows ??
+					(Object.keys(whereClause).length === 0
+						? await loadAllCityStats(c.env.DB)
+						: undefined);
+				const groups = statsRows
+					? statsRows.map((r) => ({ city: r.city, count: r.property_count }))
+					: (
+							await prisma.property.groupBy({
+								by: ["city"],
+								where: latestClause,
+								_count: true,
+							})
+						).map((g) => ({ city: g.city, count: g._count }));
+				formattedAnswer = fillCityCounts(formattedAnswer, countCities(groups));
 			}
 
 			const earlierYears = await loadEarlierYears(
@@ -453,21 +477,48 @@ function isD1OverloadError(err: unknown): boolean {
 }
 
 /** Fill the AI's answer template with the computed count and total value. */
+/** Every city_stats row, or undefined if the table is missing or empty. */
+async function loadAllCityStats(
+	db: D1Database,
+): Promise<Pick<CityStatsRow, "city" | "property_count">[] | undefined> {
+	try {
+		const { results } = await db
+			.prepare("SELECT city, property_count FROM city_stats")
+			.all<Pick<CityStatsRow, "city" | "property_count">>();
+		return results.length > 0 ? results : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+const CITY_COUNT_PLACEHOLDER = /\{(?:majorCityCount|cityCount)\}/;
+
+function fillCityCounts(answer: string, cities: CityCounts): string {
+	return answer
+		.replaceAll("{cityCount}", cities.cityCount.toLocaleString())
+		.replaceAll("{majorCityCount}", cities.majorCityCount.toLocaleString());
+}
+
 function formatAnswer(
 	answer: string,
 	total: number,
 	statistics: AnswerStatistics,
 ): string {
-	return answer.replace("{count}", total.toLocaleString()).replace(
-		"{totalValue}",
-		statistics.totalValue
-			? new Intl.NumberFormat("en-US", {
-					style: "currency",
-					currency: "USD",
-					maximumFractionDigits: 0,
-				}).format(statistics.totalValue)
-			: "$0",
-	);
+	// The value is formatted with its own "$"; models write "${totalValue}"
+	// anyway ("…a total appraised value of ${totalValue}"), which read "$$".
+	return answer
+		.replaceAll("$" + "{totalValue}", "{totalValue}")
+		.replaceAll("{count}", total.toLocaleString())
+		.replaceAll(
+			"{totalValue}",
+			statistics.totalValue
+				? new Intl.NumberFormat("en-US", {
+						style: "currency",
+						currency: "USD",
+						maximumFractionDigits: 0,
+					}).format(statistics.totalValue)
+				: "$0",
+		);
 }
 
 /** Prisma's client-side rejection of a malformed query (never reaches D1). */
