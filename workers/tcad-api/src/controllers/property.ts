@@ -283,7 +283,7 @@ const runNaturalLanguageSearch = async (
 		let statistics: AnswerStatistics | undefined;
 		let formattedAnswer: string | undefined;
 
-		if (answer) {
+		if (answer && total > 0) {
 			const [aggregates, cityStats, typeStats] = await Promise.all([
 				prisma.property.aggregate({
 					where: latestClause,
