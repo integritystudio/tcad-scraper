@@ -35,6 +35,48 @@ Net effect: `FTS_BM25_WEIGHTS` — tuned deliberately so owner name and address 
 
 Fix: preserve the SQL rank, either by re-sorting after `findMany` against the ranked id array, or by selecting the row data in the same ranked query instead of issuing a second `findMany`. The second is fewer round-trips but has to stay inside D1's 100-bound-param limit (see `FTS_MAX_PAGE_SIZE`). -- `workers/tcad-api/src/controllers/property.ts`, `workers/tcad-api/src/lib/keyword-search.ts`
 
+#### T19: Natural-language search still 503s occasionally on large "how many" queries
+
+**Priority**: P2 | **Source**: production 503 triage (2026-12-18, commits 62bf2c8, 85de137)
+"how many unclaimed properties are there in Austin" returned 503 "Database query failed" about 1 request in 7. The main cause was the model writing `{ name: null }` on a required field, which Prisma rejects. 62bf2c8 now falls back to keyword search on that rejection, and the prompt forbids it. One 503 remained in the next 65 requests, and it is not that cause: 25 local runs of the same parser against production D1 all passed. Suspected but unconfirmed: D1 load, since each such request aggregates and groups about 170,000 Austin rows. 85de137 makes `onError` log the wrapped cause, which it did not before. Next step: catch one in `wrangler tail` or Sentry and read the cause. -- `workers/tcad-api/src/controllers/property.ts`, `workers/tcad-api/src/index.ts`
+
+#### T20: Street searches miss TCAD's abbreviated address format
+
+**Priority**: P2 | **Source**: E2E triage (2026-12-18)
+"Oak Street" returns 0 rows in production. The model filters on the literal text "Oak Street" and even says so in its explanation, but TCAD stores addresses as `OAK ST`. Any query naming a street type in full (Street, Avenue, Drive, Boulevard) probably misses the same way. Fix: have the prompt map street types to TCAD's USPS abbreviations (`ST`, `AVE`, `DR`, `BLVD`…), or normalize them in `sanitizeWhereClause` before the query runs. Check that the E2E specs searching "Oak Street" still exercise the results path afterwards; today they pass on the "No properties found" branch. -- `workers/tcad-api/src/lib/claude.service.ts`
+
+#### T21: Raw search queries are sent to Meta, Google Analytics and Mixpanel (review)
+
+**Priority**: P3 | **Source**: CODE_REVIEW.md finding 9 (2026-12-17), deferred by backlog-implementer
+The query text, including partial queries from live search, goes to Meta Pixel, GA and Mixpanel. On an owner lookup that is often a person's name or home address, tied to the visitor's ad identity. Needs a decision before any code changes: send a query category or length instead, or drop the Meta `Search` payload. -- `src/lib/analytics.ts:67-97`, `src/hooks/usePropertySearch.ts`
+
+#### ~~T22: Search results past the first 50 are still unreachable~~ [Done]
+
+**Priority**: P3 | **Source**: CODE_REVIEW.md finding 2, partly fixed in 9f1a674 (2026-12-18)
+The fix only relabelled the footer as "N loaded (M total)". Search and the initial load still request `limit=50` with no offset and ignore `pagination.hasMore`, so rows 51 onward cannot be viewed. Fix: fetch the next page by `offset` when the user pages past the loaded rows. -- `src/hooks/usePropertySearch.ts`, `src/components/features/PropertySearch/SearchResults.tsx`
+
+**Done 2026-12-19**: `usePropertySearch.loadMore()` fetches the next 50 by `offset`, and the grid pages over the server total, loading before it moves onto a page that isn't held yet. Each `/search` call re-parses the query, and the models vary their filter run to run, so the Worker now caches each query's parsed filter in KV for an hour (`parseCacheKey`, keyed on a hash of the prompt and the query). Every page therefore uses page 1's filter.
+
+#### T23: Card padding fix has no test coverage
+
+**Priority**: P4 | **Source**: review of the CODE_REVIEW fixes (2026-12-18)
+Finding 8's fix (`src/styles/layers.css` plus `@layer reset` in `App.css`) changes the padding and margins of every result card, but nothing exercises it. The visual snapshot searches "Oak Street", which returns 0 rows (T20), so no card is captured. Check it once on the live site, and give the visual spec a query that renders cards. -- `e2e/visual.spec.ts`, `src/styles/layers.css`
+
+#### T24: GET /api/properties/stats returned an intermittent 500
+
+**Priority**: P4 | **Source**: user report (2026-12-18)
+Not reproduced: 6 calls all returned 200 (7.8 s cold, then about 1 s), `wrangler tail` showed no errors, and no scrape jobs were running. Possibly a cold-start timeout on the `groupBy` queries. 85de137's cause logging makes the next one diagnosable. Caching the response in KV would also remove the cold path. -- `workers/tcad-api/src/controllers/property.ts` (`/stats`)
+
+#### T25: "Worth" is read as assessed value, not appraised value
+
+**Priority**: P4 | **Source**: zoning prompt test runs (2026-12-18) (review)
+For "commercial properties in Austin worth over 5 million" the model filtered `assessedValue` and said so ("worth is interpreted as assessed value"). The card, the statistics and the year-over-year line all show `appraisedValue`, so filters and displayed values can disagree. Homestead caps make assessed lower than appraised, so such searches miss properties whose shown value qualifies. Decide which value "worth" and "expensive" mean, and say so in `SYSTEM_PROMPT`. -- `workers/tcad-api/src/lib/claude.service.ts`
+
+#### T26: T17's entry still names `shouldFallbackToGrok`, which was removed
+
+**Priority**: P5 | **Source**: session doc sweep (2026-12-18)
+634296a replaced the Anthropic-to-Grok allow-list with any-error fallback, and f6365f4 added OpenAI between the two. Readers following T17's description will look for a function that no longer exists. Update the reference when T17 is migrated to a changelog. -- `docs/BACKLOG.md` (T17)
+
 ---
 
 ## Intentional Design Decisions
