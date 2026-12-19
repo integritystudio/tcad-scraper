@@ -4,7 +4,7 @@
  * Layer order is fixed by the first occurrence of each name in the emitted
  * stylesheet. This file must be the first CSS import in main.tsx so it lands
  * before Card.module.css (which declares @layer card) and App.css (which
- * declares @layer reset). Layers declared earlier have LOWER priority, so
+ * uses @layer reset for its global reset block). Layers declared earlier have LOWER priority, so
  * component styles (card) beat the reset, and unlayered consumer classNames
  * beat both.
  */
