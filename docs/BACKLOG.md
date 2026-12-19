@@ -74,6 +74,11 @@ Failing queries in the log: 8 `findMany`, 6 `aggregate`, 3 `groupBy`. Next optio
 - check whether the overload retry adds load during a burst;
 - for name and address searches, use the FTS table (`properties_fts`) instead of LIKE.
 
+**Update 2026-12-19, a1af99d (committed, not deployed)**: the answer statistics now come from one `groupBy(["city", "propType"])`, reduced in `statisticsFromGroups`, instead of an aggregate plus two groupBys. Rows read for the statistics of a commercial-in-Austin search, measured with the equivalent SQL against production: 637k before (160k aggregate + 160k city groupBy + 316k prop_type groupBy), 316k now. It could be 162k. For `GROUP BY city, prop_type` the planner picks the old `properties_city_prop_type_idx`, which spans both roll years: grouping order makes no difference, and `INDEXED BY properties_is_latest_city_scraped_at_idx` reads 162,469. Two ways to get there, both production schema changes:
+
+- add `(is_latest, city, prop_type)`;
+- drop the four city-leading indexes that have neither `year` nor `is_latest` first (`city`, `city+prop_type`, `city+appraised_value`, `city+prop_type+appraised_value`). Every remaining query filters on one of those two columns, so these indexes now only mislead the planner, which has no `sqlite_stat1`, and cost writes. Check the list, stats and filter routes' plans before dropping them.
+
 #### ~~T20: Street searches miss TCAD's abbreviated address format~~ [Done]
 
 **Priority**: P2 | **Source**: E2E triage (2026-12-18)
