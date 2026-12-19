@@ -104,6 +104,10 @@ export const usePropertySearch = (): UsePropertySearchReturn => {
 				throw new Error("Received invalid data from server");
 			}
 
+			// If a newer search started while this response was in flight, discard
+			// the results rather than overwriting the newer render.
+			if (abortController.signal.aborted) return null;
+
 			setResults(data.data);
 			setTotalResults(data.pagination.total);
 			setExplanation(data.query?.explanation || "");
@@ -133,8 +137,6 @@ export const usePropertySearch = (): UsePropertySearchReturn => {
 			return data.pagination.total;
 		} catch (err: unknown) {
 			if (err instanceof DOMException && err.name === "AbortError") return null;
-			// Allow the same query to be retried after a failure.
-			lastSearchedRef.current = "";
 			setError(getErrorMessage(err, "An error occurred"));
 			setResults([]);
 			setAnswerState("error");
@@ -185,7 +187,12 @@ export const usePropertySearch = (): UsePropertySearchReturn => {
 					setExplanation("Showing all properties");
 				}
 			} catch (err: unknown) {
-				if (err instanceof DOMException && err.name === "AbortError") return;
+				if (err instanceof DOMException && err.name === "AbortError") {
+					// A user search aborted us. Mark initial load complete so the
+					// hook doesn't stay in the "initialLoad" state indefinitely.
+					setInitialLoad(false);
+					return;
+				}
 				setError(getErrorMessage(err, "Failed to load properties"));
 			} finally {
 				// Skip state updates when aborted — a concurrent second mount (React

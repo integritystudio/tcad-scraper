@@ -19,7 +19,7 @@ const LIVE_SEARCH_MIN_LENGTH = 3;
 describe("SearchBox", () => {
 	describe("Accessibility", () => {
 		it("should have role='search' on container", () => {
-			const onSearch = vi.fn();
+			const onSearch = vi.fn().mockResolvedValue(null);
 			render(<SearchBox onSearch={onSearch} />);
 
 			const searchContainer = document.querySelector("search");
@@ -27,7 +27,7 @@ describe("SearchBox", () => {
 		});
 
 		it("should have accessible label for search input", () => {
-			const onSearch = vi.fn();
+			const onSearch = vi.fn().mockResolvedValue(null);
 			render(<SearchBox onSearch={onSearch} />);
 
 			const input = screen.getByRole("searchbox");
@@ -38,7 +38,7 @@ describe("SearchBox", () => {
 		});
 
 		it("should have screen-reader-only label element", () => {
-			const onSearch = vi.fn();
+			const onSearch = vi.fn().mockResolvedValue(null);
 			render(<SearchBox onSearch={onSearch} />);
 
 			// Check for the hidden label
@@ -48,7 +48,7 @@ describe("SearchBox", () => {
 		});
 
 		it("should have aria-describedby pointing to hint text", () => {
-			const onSearch = vi.fn();
+			const onSearch = vi.fn().mockResolvedValue(null);
 			render(<SearchBox onSearch={onSearch} />);
 
 			const input = screen.getByRole("searchbox");
@@ -62,7 +62,7 @@ describe("SearchBox", () => {
 		});
 
 		it("should set aria-busy when loading", () => {
-			const onSearch = vi.fn();
+			const onSearch = vi.fn().mockResolvedValue(null);
 			render(<SearchBox onSearch={onSearch} loading={true} />);
 
 			const input = screen.getByRole("searchbox");
@@ -70,7 +70,7 @@ describe("SearchBox", () => {
 		});
 
 		it("should not set aria-busy when not loading", () => {
-			const onSearch = vi.fn();
+			const onSearch = vi.fn().mockResolvedValue(null);
 			render(<SearchBox onSearch={onSearch} loading={false} />);
 
 			const input = screen.getByRole("searchbox");
@@ -78,7 +78,7 @@ describe("SearchBox", () => {
 		});
 
 		it("should have aria-hidden on decorative search icon", () => {
-			const onSearch = vi.fn();
+			const onSearch = vi.fn().mockResolvedValue(null);
 			render(<SearchBox onSearch={onSearch} />);
 
 			// The search icon container should be hidden from screen readers
@@ -90,7 +90,7 @@ describe("SearchBox", () => {
 		});
 
 		it("should have appropriate aria-label on search button", () => {
-			const onSearch = vi.fn();
+			const onSearch = vi.fn().mockResolvedValue(null);
 			render(<SearchBox onSearch={onSearch} />);
 
 			const button = screen.getByRole("button");
@@ -98,7 +98,7 @@ describe("SearchBox", () => {
 		});
 
 		it("should update button aria-label when loading", () => {
-			const onSearch = vi.fn();
+			const onSearch = vi.fn().mockResolvedValue(null);
 			render(<SearchBox onSearch={onSearch} loading={true} />);
 
 			const button = screen.getByRole("button");
@@ -109,7 +109,7 @@ describe("SearchBox", () => {
 	describe("Functionality", () => {
 		it("should call onSearch when Enter is pressed", async () => {
 			const user = userEvent.setup();
-			const onSearch = vi.fn();
+			const onSearch = vi.fn().mockResolvedValue(null);
 			render(<SearchBox onSearch={onSearch} />);
 
 			const input = screen.getByRole("searchbox");
@@ -121,7 +121,7 @@ describe("SearchBox", () => {
 
 		it("should call onSearch when button is clicked", async () => {
 			const user = userEvent.setup();
-			const onSearch = vi.fn();
+			const onSearch = vi.fn().mockResolvedValue(null);
 			render(<SearchBox onSearch={onSearch} />);
 
 			const input = screen.getByRole("searchbox");
@@ -135,7 +135,7 @@ describe("SearchBox", () => {
 
 		it("should not call onSearch with empty query", async () => {
 			const user = userEvent.setup();
-			const onSearch = vi.fn();
+			const onSearch = vi.fn().mockResolvedValue(null);
 			render(<SearchBox onSearch={onSearch} />);
 
 			const button = screen.getByRole("button");
@@ -146,7 +146,7 @@ describe("SearchBox", () => {
 
 		it("should not call onSearch with whitespace-only query", async () => {
 			const user = userEvent.setup();
-			const onSearch = vi.fn();
+			const onSearch = vi.fn().mockResolvedValue(null);
 			render(<SearchBox onSearch={onSearch} />);
 
 			const input = screen.getByRole("searchbox");
@@ -159,7 +159,7 @@ describe("SearchBox", () => {
 		});
 
 		it("should keep input enabled when loading so typing is not interrupted", () => {
-			const onSearch = vi.fn();
+			const onSearch = vi.fn().mockResolvedValue(null);
 			render(<SearchBox onSearch={onSearch} loading={true} />);
 
 			const input = screen.getByRole("searchbox");
@@ -167,7 +167,7 @@ describe("SearchBox", () => {
 		});
 
 		it("should disable button when loading", () => {
-			const onSearch = vi.fn();
+			const onSearch = vi.fn().mockResolvedValue(null);
 			render(<SearchBox onSearch={onSearch} loading={true} />);
 
 			const button = screen.getByRole("button");
@@ -175,7 +175,7 @@ describe("SearchBox", () => {
 		});
 
 		it("should use custom placeholder when provided", () => {
-			const onSearch = vi.fn();
+			const onSearch = vi.fn().mockResolvedValue(null);
 			render(
 				<SearchBox onSearch={onSearch} placeholder="Custom placeholder" />,
 			);
@@ -196,7 +196,7 @@ describe("SearchBox", () => {
 		});
 
 		it("fires a debounced search after typing settles, without Enter or a click", () => {
-			const onSearch = vi.fn();
+			const onSearch = vi.fn().mockResolvedValue(null);
 			render(<SearchBox onSearch={onSearch} />);
 			const input = screen.getByRole("searchbox");
 
@@ -210,7 +210,7 @@ describe("SearchBox", () => {
 		});
 
 		it("does not fire before the debounce delay elapses", () => {
-			const onSearch = vi.fn();
+			const onSearch = vi.fn().mockResolvedValue(null);
 			render(<SearchBox onSearch={onSearch} />);
 			const input = screen.getByRole("searchbox");
 
@@ -221,7 +221,7 @@ describe("SearchBox", () => {
 		});
 
 		it("collapses rapid typing into a single call with the latest value", () => {
-			const onSearch = vi.fn();
+			const onSearch = vi.fn().mockResolvedValue(null);
 			render(<SearchBox onSearch={onSearch} />);
 			const input = screen.getByRole("searchbox");
 
@@ -237,7 +237,7 @@ describe("SearchBox", () => {
 		});
 
 		it("does not duplicate a query already searched via Enter", () => {
-			const onSearch = vi.fn();
+			const onSearch = vi.fn().mockResolvedValue(null);
 			render(<SearchBox onSearch={onSearch} />);
 			const input = screen.getByRole("searchbox");
 
@@ -251,7 +251,7 @@ describe("SearchBox", () => {
 		});
 
 		it("does not duplicate a query already searched via the button click", () => {
-			const onSearch = vi.fn();
+			const onSearch = vi.fn().mockResolvedValue(null);
 			render(<SearchBox onSearch={onSearch} />);
 			const input = screen.getByRole("searchbox");
 			const button = screen.getByRole("button");
@@ -266,7 +266,7 @@ describe("SearchBox", () => {
 		});
 
 		it("does not fire the debounced search for a whitespace-only query", () => {
-			const onSearch = vi.fn();
+			const onSearch = vi.fn().mockResolvedValue(null);
 			render(<SearchBox onSearch={onSearch} />);
 			const input = screen.getByRole("searchbox");
 
@@ -277,7 +277,7 @@ describe("SearchBox", () => {
 		});
 
 		it("does not fire the debounced search below the minimum length", () => {
-			const onSearch = vi.fn();
+			const onSearch = vi.fn().mockResolvedValue(null);
 			render(<SearchBox onSearch={onSearch} />);
 			const input = screen.getByRole("searchbox");
 
@@ -290,7 +290,7 @@ describe("SearchBox", () => {
 		});
 
 		it("fires the debounced search once the minimum length is reached", () => {
-			const onSearch = vi.fn();
+			const onSearch = vi.fn().mockResolvedValue(null);
 			render(<SearchBox onSearch={onSearch} />);
 			const input = screen.getByRole("searchbox");
 			const value = "a".repeat(LIVE_SEARCH_MIN_LENGTH);
@@ -303,7 +303,7 @@ describe("SearchBox", () => {
 		});
 
 		it("still allows an explicit Enter/click search below the minimum length", () => {
-			const onSearch = vi.fn();
+			const onSearch = vi.fn().mockResolvedValue(null);
 			render(<SearchBox onSearch={onSearch} />);
 			const input = screen.getByRole("searchbox");
 
@@ -316,7 +316,7 @@ describe("SearchBox", () => {
 		});
 
 		it("does not duplicate via Enter a query already fired by the debounce", () => {
-			const onSearch = vi.fn();
+			const onSearch = vi.fn().mockResolvedValue(null);
 			render(<SearchBox onSearch={onSearch} />);
 			const input = screen.getByRole("searchbox");
 
@@ -330,7 +330,7 @@ describe("SearchBox", () => {
 		});
 
 		it("does not duplicate via the button click a query already fired by the debounce", () => {
-			const onSearch = vi.fn();
+			const onSearch = vi.fn().mockResolvedValue(null);
 			render(<SearchBox onSearch={onSearch} />);
 			const input = screen.getByRole("searchbox");
 			const button = screen.getByRole("button");
@@ -345,7 +345,7 @@ describe("SearchBox", () => {
 		});
 
 		it("still fires a new debounced search after Enter, once the query changes again", () => {
-			const onSearch = vi.fn();
+			const onSearch = vi.fn().mockResolvedValue(null);
 			render(<SearchBox onSearch={onSearch} />);
 			const input = screen.getByRole("searchbox");
 
@@ -364,7 +364,7 @@ describe("SearchBox", () => {
 		// search. These two cases pin why a single-value lastSearchedRef is
 		// correct and a multi-value "already seen" set would be a regression.
 		it("does not re-search when a typo is corrected within the debounce window", () => {
-			const onSearch = vi.fn();
+			const onSearch = vi.fn().mockResolvedValue(null);
 			render(<SearchBox onSearch={onSearch} />);
 			const input = screen.getByRole("searchbox");
 
@@ -383,7 +383,7 @@ describe("SearchBox", () => {
 		});
 
 		it("re-searches A after B settled, so results match the visible query", () => {
-			const onSearch = vi.fn();
+			const onSearch = vi.fn().mockResolvedValue(null);
 			render(<SearchBox onSearch={onSearch} />);
 			const input = screen.getByRole("searchbox");
 
@@ -405,7 +405,7 @@ describe("SearchBox", () => {
 
 	describe("Semantic HTML", () => {
 		it("should use <search> element as container", () => {
-			const onSearch = vi.fn();
+			const onSearch = vi.fn().mockResolvedValue(null);
 			render(<SearchBox onSearch={onSearch} />);
 
 			const searchElement = document.querySelector("search");
@@ -413,7 +413,7 @@ describe("SearchBox", () => {
 		});
 
 		it("should use type='search' for input", () => {
-			const onSearch = vi.fn();
+			const onSearch = vi.fn().mockResolvedValue(null);
 			render(<SearchBox onSearch={onSearch} />);
 
 			const input = screen.getByRole("searchbox");
@@ -421,7 +421,7 @@ describe("SearchBox", () => {
 		});
 
 		it("should have autocomplete='off'", () => {
-			const onSearch = vi.fn();
+			const onSearch = vi.fn().mockResolvedValue(null);
 			render(<SearchBox onSearch={onSearch} />);
 
 			const input = screen.getByRole("searchbox");

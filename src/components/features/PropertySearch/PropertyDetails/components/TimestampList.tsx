@@ -34,7 +34,7 @@ const formatRelativeTime = (dateString: string): string => {
 
 const formatAbsoluteTime = (dateString: string): string => {
 	const date = new Date(dateString);
-	// new Date("") and new Date(0-or-NaN) produce an invalid Date.
+	// new Date("") and new Date(undefined) produce an invalid Date (NaN time).
 	if (Number.isNaN(date.getTime())) return "Unknown";
 	return date.toLocaleDateString("en-US", {
 		year: "numeric",

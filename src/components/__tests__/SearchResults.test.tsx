@@ -29,7 +29,7 @@ const buildProperty = (index: number): Property => ({
 });
 
 describe("SearchResults", () => {
-	it("labels the footer 'first N (M total)' when fewer results are loaded than the server total", () => {
+	it("labels the footer 'N loaded (M total)' when fewer results are loaded than the server total", () => {
 		const fetchedBatch = Array.from({ length: 50 }, (_, i) => buildProperty(i));
 
 		render(
@@ -41,7 +41,7 @@ describe("SearchResults", () => {
 		);
 
 		// Should surface both the fetched count and the server total.
-		expect(screen.getByText(/first 50 \(3000 total\)/)).toBeInTheDocument();
+		expect(screen.getByText(/50 loaded \(3000 total\)/)).toBeInTheDocument();
 		// Must NOT show a bare "3000 results" or "50 results" that hides the gap.
 		expect(screen.queryByText(/of 3000 results/)).not.toBeInTheDocument();
 	});
@@ -75,7 +75,7 @@ describe("SearchResults", () => {
 
 		// RESULTS_PER_PAGE is 12, so page 1 shows items 1-12.
 		expect(
-			screen.getByText(/Showing 1-12 of first 50 \(3000 total\)/),
+			screen.getByText(/Showing 1-12 of 50 loaded \(3000 total\)/),
 		).toBeInTheDocument();
 	});
 });

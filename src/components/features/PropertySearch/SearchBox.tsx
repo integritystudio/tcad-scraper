@@ -8,7 +8,7 @@ const LIVE_SEARCH_DEBOUNCE_MS = 1_500;
 const LIVE_SEARCH_MIN_LENGTH = 3;
 
 interface SearchBoxProps {
-	onSearch: (query: string) => void;
+	onSearch: (query: string) => Promise<number | null>;
 	loading?: boolean;
 	placeholder?: string;
 }
@@ -24,11 +24,13 @@ export const SearchBox = ({
 	const inputId = useId();
 	const hintId = useId();
 
-	const handleSearch = () => {
+	const handleSearch = async () => {
 		const trimmed = query.trim();
 		if (trimmed && trimmed !== lastSearchedRef.current) {
 			lastSearchedRef.current = trimmed;
-			onSearch(trimmed);
+			const count = await onSearch(trimmed);
+			// On failure (null) clear the ref so the same query can be retried.
+			if (count === null) lastSearchedRef.current = "";
 		}
 	};
 
@@ -41,8 +43,7 @@ export const SearchBox = ({
 	// Live search: fire automatically once typing settles, skipping queries
 	// already searched via Enter/click (handleSearch) to avoid a duplicate call.
 	// Below LIVE_SEARCH_MIN_LENGTH, wait for an explicit Enter/click instead —
-	// short queries are low-signal and, combined with the input being disabled
-	// while loading, firing on every keystroke locks up typing.
+	// short queries are low-signal and firing on every keystroke would be noisy.
 	useEffect(() => {
 		const trimmed = debouncedQuery.trim();
 		if (
@@ -50,7 +51,10 @@ export const SearchBox = ({
 			trimmed !== lastSearchedRef.current
 		) {
 			lastSearchedRef.current = trimmed;
-			onSearch(trimmed);
+			onSearch(trimmed).then((count) => {
+				// On failure clear the ref so the same query can be retried.
+				if (count === null) lastSearchedRef.current = "";
+			});
 		}
 	}, [debouncedQuery, onSearch]);
 

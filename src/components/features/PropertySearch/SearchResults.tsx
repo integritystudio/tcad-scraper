@@ -52,7 +52,7 @@ const PaginatedResultsGrid = ({
 					<p>
 						Showing {startIndex + 1}-{endIndex} of{" "}
 						{results.length < totalResults
-							? `first ${results.length} (${totalResults} total)`
+							? `${results.length} loaded (${totalResults} total)`
 							: `${totalResults} results`}
 					</p>
 					<div className={styles.pageControls}>
