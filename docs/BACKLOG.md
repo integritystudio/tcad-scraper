@@ -40,10 +40,12 @@ Fix: preserve the SQL rank, either by re-sorting after `findMany` against the ra
 **Priority**: P2 | **Source**: production 503 triage (2026-12-18, commits 62bf2c8, 85de137)
 "how many unclaimed properties are there in Austin" returned 503 "Database query failed" about 1 request in 7. The main cause was the model writing `{ name: null }` on a required field, which Prisma rejects. 62bf2c8 now falls back to keyword search on that rejection, and the prompt forbids it. One 503 remained in the next 65 requests, and it is not that cause: 25 local runs of the same parser against production D1 all passed. Suspected but unconfirmed: D1 load, since each such request aggregates and groups about 170,000 Austin rows. 85de137 makes `onError` log the wrapped cause, which it did not before. Next step: catch one in `wrangler tail` or Sentry and read the cause. -- `workers/tcad-api/src/controllers/property.ts`, `workers/tcad-api/src/index.ts`
 
-#### T20: Street searches miss TCAD's abbreviated address format
+#### ~~T20: Street searches miss TCAD's abbreviated address format~~ [Done]
 
 **Priority**: P2 | **Source**: E2E triage (2026-12-18)
 "Oak Street" returns 0 rows in production. The model filters on the literal text "Oak Street" and even says so in its explanation, but TCAD stores addresses as `OAK ST`. Any query naming a street type in full (Street, Avenue, Drive, Boulevard) probably misses the same way. Fix: have the prompt map street types to TCAD's USPS abbreviations (`ST`, `AVE`, `DR`, `BLVD`…), or normalize them in `sanitizeWhereClause` before the query runs. Check that the E2E specs searching "Oak Street" still exercise the results path afterwards; today they pass on the "No properties found" branch. -- `workers/tcad-api/src/lib/claude.service.ts`
+
+**Done 2026-12-19**: both fixes. The prompt now tells the model to write addresses as TCAD does, and `sanitizeWhereClause` rewrites any address filter the model still writes in full: a trailing street type (`Street` → `ST`, `Avenue` → `AVE`, 17 types) and a direction before a number (`West 6th` → `W 6th`). Only the last word is rewritten, so names such as `AVENUE F` and `GRAND AVENUE PKWY` survive. 249 properties are on `OAK ST`. The E2E check still needs the Worker deployed: after that, confirm the "Oak Street" specs render cards. The keyword fallback was already fine, because it ORs its tokens and `oak` matches.
 
 #### T21: Raw search queries are sent to Meta, Google Analytics and Mixpanel (review)
 
