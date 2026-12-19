@@ -25,6 +25,12 @@ export const FreshnessIndicator = ({
 	const { status, label } = useMemo(() => {
 		const diffDays = daysSince(timestamp);
 
+		// The API's epochToISO returns "" for a zero or non-numeric epoch, which
+		// makes diffDays NaN. Every comparison below is false for NaN, so without
+		// this guard a missing date was labelled "Stale".
+		if (Number.isNaN(diffDays)) {
+			return { status: "unknown", label: "Unknown" };
+		}
 		if (diffDays <= thresholds.fresh) {
 			return { status: "fresh", label: "Fresh" };
 		} else if (diffDays <= thresholds.aging) {
@@ -46,7 +52,13 @@ export const FreshnessIndicator = ({
 	}
 
 	const badgeVariant =
-		status === "fresh" ? "success" : status === "aging" ? "warning" : "error";
+		status === "fresh"
+			? "success"
+			: status === "aging"
+				? "warning"
+				: status === "stale"
+					? "error"
+					: "default";
 
 	return (
 		<Badge variant={badgeVariant} size="sm">

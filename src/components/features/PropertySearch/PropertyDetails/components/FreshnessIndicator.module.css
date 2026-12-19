@@ -20,3 +20,8 @@
 	background-color: var(--status-stale, #ef4444);
 	box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.2);
 }
+
+.dot.unknown {
+	background-color: var(--status-unknown, #9ca3af);
+	box-shadow: 0 0 0 2px rgba(156, 163, 175, 0.2);
+}
