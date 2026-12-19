@@ -8,7 +8,9 @@ const LIVE_SEARCH_DEBOUNCE_MS = 1_500;
 const LIVE_SEARCH_MIN_LENGTH = 3;
 
 interface SearchBoxProps {
-	onSearch: (query: string) => Promise<{ total: number; hasExplanation: boolean } | null>;
+	onSearch: (
+		query: string,
+	) => Promise<{ total: number; hasExplanation: boolean } | null>;
 	loading?: boolean;
 	placeholder?: string;
 }

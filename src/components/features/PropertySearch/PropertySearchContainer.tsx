@@ -22,7 +22,9 @@ export const PropertySearchContainer = () => {
 	const [searchQuery, setSearchQuery] = useState("");
 
 	const handleSearch = useCallback(
-		async (query: string): Promise<{ total: number; hasExplanation: boolean } | null> => {
+		async (
+			query: string,
+		): Promise<{ total: number; hasExplanation: boolean } | null> => {
 			setSearchQuery(query);
 
 			// Track search initiation

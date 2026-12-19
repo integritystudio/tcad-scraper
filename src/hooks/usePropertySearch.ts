@@ -36,7 +36,10 @@ interface UsePropertySearchReturn {
 	answerType: AnswerType | null;
 	answerState: AnswerBoxState;
 	statistics: AnswerStatistics | undefined;
-	search: (query: string, limit?: number) => Promise<{ total: number; hasExplanation: boolean } | null>;
+	search: (
+		query: string,
+		limit?: number,
+	) => Promise<{ total: number; hasExplanation: boolean } | null>;
 	clearResults: () => void;
 	initialLoad: boolean;
 }
@@ -61,98 +64,105 @@ export const usePropertySearch = (): UsePropertySearchReturn => {
 	const searchAbortRef = useRef<AbortController | null>(null);
 	const initialLoadAbortRef = useRef<AbortController | null>(null);
 
-	const search = useCallback(async (query: string, limit = 50): Promise<{ total: number; hasExplanation: boolean } | null> => {
-		if (!query.trim()) return null;
+	const search = useCallback(
+		async (
+			query: string,
+			limit = 50,
+		): Promise<{ total: number; hasExplanation: boolean } | null> => {
+			if (!query.trim()) return null;
 
-		// Cancel initial load and any in-flight search
-		initialLoadAbortRef.current?.abort();
-		searchAbortRef.current?.abort();
-		const abortController = new AbortController();
-		searchAbortRef.current = abortController;
+			// Cancel initial load and any in-flight search
+			initialLoadAbortRef.current?.abort();
+			searchAbortRef.current?.abort();
+			const abortController = new AbortController();
+			searchAbortRef.current = abortController;
 
-		setLoading(true);
-		setError("");
-		setAnswerState("loading");
+			setLoading(true);
+			setError("");
+			setAnswerState("loading");
 
-		try {
-			const apiBaseUrl = getApiBaseUrl();
-			// GET so repeat queries can be served from the Workers edge cache
-			// (hono/cache keys on the full URL) without re-invoking the AI parse.
-			const params = new URLSearchParams({
-				query,
-				limit: String(limit),
-			});
-			const response = await fetch(
-				`${apiBaseUrl}/properties/search?${params}`,
-				{ signal: abortController.signal },
-			);
+			try {
+				const apiBaseUrl = getApiBaseUrl();
+				// GET so repeat queries can be served from the Workers edge cache
+				// (hono/cache keys on the full URL) without re-invoking the AI parse.
+				const params = new URLSearchParams({
+					query,
+					limit: String(limit),
+				});
+				const response = await fetch(
+					`${apiBaseUrl}/properties/search?${params}`,
+					{ signal: abortController.signal },
+				);
 
-			if (!response.ok) {
-				let errorMessage = `Search failed (${response.status})`;
-				try {
-					const errorData = await response.json();
-					if (errorData.message) errorMessage = errorData.message;
-				} catch {
-					// Response body wasn't JSON — use status-based message
+				if (!response.ok) {
+					let errorMessage = `Search failed (${response.status})`;
+					try {
+						const errorData = await response.json();
+						if (errorData.message) errorMessage = errorData.message;
+					} catch {
+						// Response body wasn't JSON — use status-based message
+					}
+					throw new Error(errorMessage);
 				}
-				throw new Error(errorMessage);
-			}
 
-			const data: SearchResult = await response.json();
+				const data: SearchResult = await response.json();
 
-			if (!data?.data || !data.pagination) {
-				throw new Error("Received invalid data from server");
-			}
+				if (!data?.data || !data.pagination) {
+					throw new Error("Received invalid data from server");
+				}
 
-			// If a newer search started while this response was in flight, discard
-			// the results rather than overwriting the newer render.
-			if (abortController.signal.aborted) return null;
+				// If a newer search started while this response was in flight, discard
+				// the results rather than overwriting the newer render.
+				if (abortController.signal.aborted) return null;
 
-			setResults(data.data);
-			setTotalResults(data.pagination.total);
-			setExplanation(data.query?.explanation || "");
+				setResults(data.data);
+				setTotalResults(data.pagination.total);
+				setExplanation(data.query?.explanation || "");
 
-			// Track search event
-			mixpanel.track("Search", {
-				search_query: query,
-				results_count: data.pagination.total,
-			});
+				// Track search event
+				mixpanel.track("Search", {
+					search_query: query,
+					results_count: data.pagination.total,
+				});
 
-			// Set answer-related state
-			setAnswer(data.query?.answer || "");
-			setAnswerType(data.query?.answerType || null);
-			setStatistics(data.query?.statistics);
+				// Set answer-related state
+				setAnswer(data.query?.answer || "");
+				setAnswerType(data.query?.answerType || null);
+				setStatistics(data.query?.statistics);
 
-			// Determine answer state
-			if (data.query?.answer) {
-				if (data.pagination.total === 0) {
-					setAnswerState("no-results");
+				// Determine answer state
+				if (data.query?.answer) {
+					if (data.pagination.total === 0) {
+						setAnswerState("no-results");
+					} else {
+						setAnswerState("success");
+					}
 				} else {
-					setAnswerState("success");
+					setAnswerState("idle");
 				}
-			} else {
-				setAnswerState("idle");
-			}
 
-			return {
-				total: data.pagination.total,
-				hasExplanation: Boolean(data.query?.explanation),
-			};
-		} catch (err: unknown) {
-			if (err instanceof DOMException && err.name === "AbortError") return null;
-			setError(getErrorMessage(err, "An error occurred"));
-			setResults([]);
-			setAnswerState("error");
-			return null;
-		} finally {
-			// Only clear loading if this call wasn't superseded by a newer one —
-			// otherwise a stale, aborted call's finally can clear the flag while
-			// the newer call is still genuinely in flight.
-			if (searchAbortRef.current === abortController) {
-				setLoading(false);
+				return {
+					total: data.pagination.total,
+					hasExplanation: Boolean(data.query?.explanation),
+				};
+			} catch (err: unknown) {
+				if (err instanceof DOMException && err.name === "AbortError")
+					return null;
+				setError(getErrorMessage(err, "An error occurred"));
+				setResults([]);
+				setAnswerState("error");
+				return null;
+			} finally {
+				// Only clear loading if this call wasn't superseded by a newer one —
+				// otherwise a stale, aborted call's finally can clear the flag while
+				// the newer call is still genuinely in flight.
+				if (searchAbortRef.current === abortController) {
+					setLoading(false);
+				}
 			}
-		}
-	}, []);
+		},
+		[],
+	);
 
 	const clearResults = useCallback(() => {
 		setResults([]);
