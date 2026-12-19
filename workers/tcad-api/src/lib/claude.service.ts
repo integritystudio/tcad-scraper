@@ -77,7 +77,7 @@ Available fields in the properties table:
 - name (text): owner name
 - propType (text): TCAD property type code, exactly one of "R" (real property: land and buildings, both homes and businesses), "P" (business personal property: equipment and inventory), "MH" (mobile home), "MN" (mineral interest). It does NOT say residential, commercial or industrial; never filter propType on those words.
 - city (text): city name
-- propertyAddress (text): full address
+- propertyAddress (text): full address, as TCAD writes it: upper case with USPS abbreviations ("1803 FAIR OAKS DR", "301 W 6TH ST"). Write street types and directions abbreviated (ST, AVE, DR, RD, LN, BLVD, CV, CIR, CT, TRL, PKWY; N, S, E, W) and leave out the house number unless the user gave one.
 - assessedValue (number): assessed value in dollars
 - appraisedValue (number): appraised value in dollars
 - geoId (text): geographic ID
@@ -125,6 +125,10 @@ export function sanitizeWhereClause(
 ): Record<string, unknown> {
 	const sanitized = { ...clause };
 	for (const [key, value] of Object.entries(sanitized)) {
+		if (ADDRESS_FIELDS.has(key)) {
+			sanitized[key] = normalizeAddressFilter(value);
+			continue;
+		}
 		if (value && typeof value === "object" && !Array.isArray(value)) {
 			const obj = value as Record<string, unknown>;
 			if ("mode" in obj && obj.mode === "insensitive") {
@@ -141,6 +145,97 @@ export function sanitizeWhereClause(
 		}
 	}
 	return sanitized;
+}
+
+// ── Street-type normalization ────────────────────────────────────────
+
+/**
+ * TCAD writes street types as USPS abbreviations: 54,288 addresses end in
+ * `ST` against 2 in `STREET`, and 152,465 in `DR` against 141 in `DRIVE`
+ * (2026-12-18). A model that copies "Oak Street" into a `contains` filter
+ * therefore matched nothing, though 249 properties sit on OAK ST.
+ * BEND is left out: TCAD uses both BND (4,917) and BEND (568).
+ */
+const STREET_TYPE_ABBREVIATIONS: Record<string, string> = {
+	STREET: "ST",
+	AVENUE: "AVE",
+	DRIVE: "DR",
+	ROAD: "RD",
+	LANE: "LN",
+	BOULEVARD: "BLVD",
+	TRAIL: "TRL",
+	COVE: "CV",
+	CIRCLE: "CIR",
+	COURT: "CT",
+	PLACE: "PL",
+	PARKWAY: "PKWY",
+	TERRACE: "TER",
+	HOLLOW: "HOLW",
+	TRACE: "TRCE",
+	HIGHWAY: "HWY",
+	CROSSING: "XING",
+};
+
+const DIRECTION_ABBREVIATIONS: Record<string, string> = {
+	NORTH: "N",
+	SOUTH: "S",
+	EAST: "E",
+	WEST: "W",
+};
+
+const TRAILING_STREET_TYPE = new RegExp(
+	`\\b(${Object.keys(STREET_TYPE_ABBREVIATIONS).join("|")})(\\W*)$`,
+	"i",
+);
+const DIRECTION_BEFORE_NUMBER = new RegExp(
+	`\\b(${Object.keys(DIRECTION_ABBREVIATIONS).join("|")})(\\s+)(?=\\d)`,
+	"gi",
+);
+
+/** Address columns whose values follow TCAD's abbreviated form. */
+const ADDRESS_FIELDS = new Set([
+	"propertyAddress",
+	"fullSitus",
+	"streetSuffix",
+	"addrDeliveryLine",
+]);
+
+/**
+ * Rewrite a searched address into TCAD's form: "Oak Street" -> "Oak ST",
+ * "West 6th Street" -> "W 6th ST". Only a street type in the *last* position
+ * is abbreviated, because that is where a street type sits; the word also
+ * appears elsewhere as part of a name — `AVENUE F`, `GRAND AVENUE PKWY` —
+ * and rewriting those would break them. A direction is abbreviated only
+ * before a number (`W 6TH ST`), where it cannot be part of a name like
+ * WEST LAKE. Matching stays case-insensitive: SQLite LIKE ignores ASCII case.
+ */
+export function abbreviateStreetAddress(value: string): string {
+	return value
+		.replace(
+			TRAILING_STREET_TYPE,
+			(_m, word: string, tail: string) =>
+				`${STREET_TYPE_ABBREVIATIONS[word.toUpperCase()]}${tail}`,
+		)
+		.replace(
+			DIRECTION_BEFORE_NUMBER,
+			(_m, word: string, space: string) =>
+				`${DIRECTION_ABBREVIATIONS[word.toUpperCase()]}${space}`,
+		);
+}
+
+/** Apply abbreviateStreetAddress to an address field's filter, any shape. */
+function normalizeAddressFilter(value: unknown): unknown {
+	if (typeof value === "string") return abbreviateStreetAddress(value);
+	if (Array.isArray(value)) return value.map(normalizeAddressFilter);
+	if (value && typeof value === "object") {
+		const out: Record<string, unknown> = {};
+		for (const [op, operand] of Object.entries(value)) {
+			if (op === "mode") continue; // see sanitizeWhereClause
+			out[op] = normalizeAddressFilter(operand);
+		}
+		return out;
+	}
+	return value;
 }
 
 /** Which upstream actually answered, in fallback order. */
