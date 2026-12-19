@@ -14,6 +14,7 @@ import {
 import { notFound, unavailable } from "../../../../utils/http-errors";
 import { TIME_MS } from "../../../../utils/units";
 import type { AppEnv } from "../bindings";
+import { statisticsFromGroups } from "../lib/answer-statistics";
 import {
 	type CityStatsRow,
 	planCityFilter,
@@ -341,55 +342,25 @@ const runNaturalLanguageSearch = async (
 					formattedAnswer = formatAnswer(answer, total, statistics);
 				}
 			} else if (answer && offset === 0 && ftsPrecomputedTotal === undefined) {
-				const [page, aggregates, cityStats, typeStats] = await Promise.all([
+				// One grouped pass instead of an aggregate plus two groupBys: the
+				// three each scanned every matching row (T19).
+				const [page, groups] = await Promise.all([
 					findPage,
-					prisma.property.aggregate({
+					prisma.property.groupBy({
+						by: ["city", "propType"],
 						where: latestClause,
 						_count: true,
-						_avg: { appraisedValue: true },
 						_sum: { appraisedValue: true },
 						_min: { appraisedValue: true },
 						_max: { appraisedValue: true },
 					}),
-					prisma.property.groupBy({
-						by: ["city"],
-						where: { ...latestClause, city: { not: null } },
-						_count: true,
-						orderBy: { _count: { city: "desc" } },
-						take: 1,
-					}),
-					prisma.property.groupBy({
-						by: ["propType"],
-						where: latestClause,
-						_count: true,
-						orderBy: { _count: { propType: "desc" } },
-						take: 5,
-					}),
 				]);
 				properties = page;
-				total = aggregates._count;
+				const fromGroups = statisticsFromGroups(groups);
+				total = fromGroups.total;
 
 				if (total > 0) {
-					statistics = {
-						avgValue: aggregates._avg.appraisedValue ?? undefined,
-						totalValue: aggregates._sum.appraisedValue ?? undefined,
-						priceRange:
-							aggregates._min.appraisedValue !== null &&
-							aggregates._max.appraisedValue !== null
-								? {
-										min: aggregates._min.appraisedValue,
-										max: aggregates._max.appraisedValue,
-									}
-								: undefined,
-						topCity:
-							cityStats.length > 0 && cityStats[0].city
-								? { name: cityStats[0].city, count: cityStats[0]._count }
-								: undefined,
-						propertyTypes: typeStats.map((t) => ({
-							type: t.propType,
-							count: t._count,
-						})),
-					};
+					statistics = fromGroups.statistics;
 
 					formattedAnswer = formatAnswer(answer, total, statistics);
 				}

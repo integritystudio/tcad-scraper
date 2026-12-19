@@ -14,6 +14,7 @@ import { FTS_MAX_PAGE_SIZE } from "../utils/constants";
 // Captured before any test fakes timers, for settle()'s real-time yields.
 const realSetTimeout = globalThis.setTimeout;
 const mockFindMany = vi.fn();
+const mockGroupBy = vi.fn();
 const mockEarlierYears = vi.fn();
 const mockCount = vi.fn();
 const mockQueryRaw = vi.fn();
@@ -39,7 +40,8 @@ vi.mock("../db", () => ({
 					_min: { appraisedValue: null },
 					_max: { appraisedValue: null },
 				}),
-			groupBy: () => Promise.resolve([]),
+			// The answer path's single grouped pass (one city, one prop type).
+			groupBy: (...args: unknown[]) => mockGroupBy(...args),
 		},
 		$queryRaw: (...args: unknown[]) => mockQueryRaw(...args),
 	}),
@@ -78,6 +80,16 @@ describe("POST /api/properties/search — keyword fallback", () => {
 		mockFindMany.mockResolvedValue([]);
 		mockEarlierYears.mockResolvedValue([]);
 		mockCount.mockResolvedValue(0);
+		mockGroupBy.mockResolvedValue([
+			{
+				city: "AUSTIN",
+				propType: "R",
+				_count: 1,
+				_sum: { appraisedValue: 100 },
+				_min: { appraisedValue: 100 },
+				_max: { appraisedValue: 100 },
+			},
+		]);
 	});
 
 	it("attaches each result's earlier roll years, newest first", async () => {
@@ -319,7 +331,7 @@ describe("POST /api/properties/search — keyword fallback", () => {
 				TEST_ENV,
 			);
 
-		it("come from one aggregate on the first page, with no separate count", async () => {
+		it("come from one grouped pass on the first page, with no separate count", async () => {
 			vi.mocked(parseNaturalLanguageQuery).mockResolvedValueOnce(answerFilter);
 
 			const body = (await (await at(0)).json()) as {
@@ -330,6 +342,10 @@ describe("POST /api/properties/search — keyword fallback", () => {
 			expect(body.query.answer).toBe("There are 1 properties");
 			expect(body.pagination.total).toBe(1);
 			expect(mockCount).not.toHaveBeenCalled();
+			expect(mockGroupBy).toHaveBeenCalledTimes(1);
+			expect(mockGroupBy).toHaveBeenCalledWith(
+				expect.objectContaining({ by: ["city", "propType"] }),
+			);
 		});
 
 		it("are skipped on later pages, which only need the rows and a count", async () => {
