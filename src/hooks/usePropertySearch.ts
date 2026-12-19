@@ -9,6 +9,12 @@ import type {
 } from "../types";
 import { getErrorMessage } from "../utils/error-helpers";
 
+/** Rows fetched per request, for the first page and every loadMore(). */
+export const RESULTS_BATCH_SIZE = 50;
+
+/** What the loaded rows came from, so loadMore() can fetch the next batch. */
+type PagingSource = { kind: "search"; query: string } | { kind: "list" };
+
 interface SearchResult {
 	data: Property[];
 	pagination: {
@@ -42,6 +48,11 @@ interface UsePropertySearchReturn {
 	) => Promise<{ total: number; hasExplanation: boolean } | null>;
 	clearResults: () => void;
 	initialLoad: boolean;
+	/** The server has rows beyond those loaded. */
+	hasMore: boolean;
+	loadingMore: boolean;
+	/** Append the next batch. Resolves true when rows were added. */
+	loadMore: () => Promise<boolean>;
 }
 
 /**
@@ -61,19 +72,26 @@ export const usePropertySearch = (): UsePropertySearchReturn => {
 	const [statistics, setStatistics] = useState<AnswerStatistics | undefined>(
 		undefined,
 	);
+	const [hasMore, setHasMore] = useState(false);
+	const [loadingMore, setLoadingMore] = useState(false);
 	const searchAbortRef = useRef<AbortController | null>(null);
 	const initialLoadAbortRef = useRef<AbortController | null>(null);
+	const loadMoreAbortRef = useRef<AbortController | null>(null);
+	const pagingRef = useRef<PagingSource | null>(null);
+	// Mirrors results.length for loadMore's offset without a stale closure.
+	const loadedCountRef = useRef(0);
 
 	const search = useCallback(
 		async (
 			query: string,
-			limit = 50,
+			limit = RESULTS_BATCH_SIZE,
 		): Promise<{ total: number; hasExplanation: boolean } | null> => {
 			if (!query.trim()) return null;
 
-			// Cancel initial load and any in-flight search
+			// Cancel initial load, any in-flight search and any page fetch
 			initialLoadAbortRef.current?.abort();
 			searchAbortRef.current?.abort();
+			loadMoreAbortRef.current?.abort();
 			const abortController = new AbortController();
 			searchAbortRef.current = abortController;
 
@@ -116,7 +134,10 @@ export const usePropertySearch = (): UsePropertySearchReturn => {
 				if (abortController.signal.aborted) return null;
 
 				setResults(data.data);
+				loadedCountRef.current = data.data.length;
 				setTotalResults(data.pagination.total);
+				setHasMore(data.pagination.hasMore);
+				pagingRef.current = { kind: "search", query };
 				setExplanation(data.query?.explanation || "");
 
 				// Track search event
@@ -150,6 +171,9 @@ export const usePropertySearch = (): UsePropertySearchReturn => {
 					return null;
 				setError(getErrorMessage(err, "An error occurred"));
 				setResults([]);
+				loadedCountRef.current = 0;
+				setHasMore(false);
+				pagingRef.current = null;
 				setAnswerState("error");
 				return null;
 			} finally {
@@ -164,7 +188,63 @@ export const usePropertySearch = (): UsePropertySearchReturn => {
 		[],
 	);
 
+	const loadMore = useCallback(async (): Promise<boolean> => {
+		const source = pagingRef.current;
+		if (!source || loadMoreAbortRef.current) return false;
+
+		const abortController = new AbortController();
+		loadMoreAbortRef.current = abortController;
+		setLoadingMore(true);
+		try {
+			const params = new URLSearchParams({
+				limit: String(RESULTS_BATCH_SIZE),
+				offset: String(loadedCountRef.current),
+			});
+			// The server caches each query's parsed filter, so this page comes
+			// from the same filter as the first one.
+			if (source.kind === "search") params.set("query", source.query);
+			const path =
+				source.kind === "search" ? "properties/search" : "properties";
+			const response = await fetch(`${getApiBaseUrl()}/${path}?${params}`, {
+				signal: abortController.signal,
+			});
+			if (!response.ok) {
+				throw new Error(`Loading more results failed (${response.status})`);
+			}
+			const data: SearchResult = await response.json();
+			if (abortController.signal.aborted || !data?.data || !data.pagination) {
+				return false;
+			}
+
+			// Advance the offset by what the server returned, not by what was
+			// new: a row can repeat across pages if the data shifts mid-browse,
+			// and counting only new rows would re-request the same page.
+			loadedCountRef.current += data.data.length;
+			setResults((prev) => {
+				const seen = new Set(prev.map((p) => p.id));
+				return [...prev, ...data.data.filter((p) => !seen.has(p.id))];
+			});
+			setHasMore(data.pagination.hasMore && data.data.length > 0);
+			return data.data.length > 0;
+		} catch (err: unknown) {
+			if (err instanceof DOMException && err.name === "AbortError") {
+				return false;
+			}
+			setError(getErrorMessage(err, "Failed to load more results"));
+			return false;
+		} finally {
+			if (loadMoreAbortRef.current === abortController) {
+				loadMoreAbortRef.current = null;
+				setLoadingMore(false);
+			}
+		}
+	}, []);
+
 	const clearResults = useCallback(() => {
+		loadMoreAbortRef.current?.abort();
+		pagingRef.current = null;
+		loadedCountRef.current = 0;
+		setHasMore(false);
 		setResults([]);
 		setError("");
 		setExplanation("");
@@ -184,9 +264,10 @@ export const usePropertySearch = (): UsePropertySearchReturn => {
 			setLoading(true);
 			try {
 				const apiBaseUrl = getApiBaseUrl();
-				const response = await fetch(`${apiBaseUrl}/properties?limit=50`, {
-					signal: abortController.signal,
-				});
+				const response = await fetch(
+					`${apiBaseUrl}/properties?limit=${RESULTS_BATCH_SIZE}`,
+					{ signal: abortController.signal },
+				);
 
 				if (!response.ok) {
 					throw new Error("Failed to load properties");
@@ -196,7 +277,10 @@ export const usePropertySearch = (): UsePropertySearchReturn => {
 
 				if (data?.data && data.pagination) {
 					setResults(data.data);
+					loadedCountRef.current = data.data.length;
 					setTotalResults(data.pagination.total);
+					setHasMore(Boolean(data.pagination.hasMore));
+					pagingRef.current = { kind: "list" };
 					setExplanation("Showing all properties");
 				}
 			} catch (err: unknown) {
@@ -222,6 +306,7 @@ export const usePropertySearch = (): UsePropertySearchReturn => {
 		return () => {
 			abortController.abort();
 			searchAbortRef.current?.abort();
+			loadMoreAbortRef.current?.abort();
 		};
 	}, []);
 
@@ -238,5 +323,8 @@ export const usePropertySearch = (): UsePropertySearchReturn => {
 		search,
 		clearResults,
 		initialLoad,
+		hasMore,
+		loadingMore,
+		loadMore,
 	};
 };

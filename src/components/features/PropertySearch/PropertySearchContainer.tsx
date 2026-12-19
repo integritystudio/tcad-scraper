@@ -17,6 +17,9 @@ export const PropertySearchContainer = () => {
 		answerState,
 		statistics,
 		search,
+		hasMore,
+		loadingMore,
+		loadMore,
 	} = usePropertySearch();
 	const { logSearch, logSearchResults, logError } = useAnalytics();
 	const [searchQuery, setSearchQuery] = useState("");
@@ -95,6 +98,9 @@ export const PropertySearchContainer = () => {
 				answer={answer}
 				answerState={answerState}
 				statistics={statistics}
+				hasMore={hasMore}
+				loadingMore={loadingMore}
+				onLoadMore={loadMore}
 			/>
 		</div>
 	);

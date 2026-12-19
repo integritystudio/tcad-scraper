@@ -86,4 +86,77 @@ describe("usePropertySearch", () => {
 		await waitFor(() => expect(result.current.loading).toBe(false));
 		expect(result.current.totalResults).toBe(3);
 	});
+
+	describe("loadMore (T22)", () => {
+		const rows = (from: number, n: number) =>
+			Array.from({ length: n }, (_, i) => ({ id: `p${from + i}` }));
+		const page = (from: number, n: number, total: number) => ({
+			data: rows(from, n),
+			pagination: { total, limit: 50, offset: from, hasMore: from + n < total },
+		});
+
+		const searched = async () => {
+			const hook = renderHook(() => usePropertySearch());
+			await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+			act(() => pending[0].resolve(emptyResult));
+			await waitFor(() => expect(hook.result.current.initialLoad).toBe(false));
+			act(() => {
+				hook.result.current.search("smith");
+			});
+			await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+			act(() => pending[1].resolve(page(0, 50, 120)));
+			await waitFor(() => expect(hook.result.current.results).toHaveLength(50));
+			return hook;
+		};
+
+		it("requests the same query at the next offset and appends the rows", async () => {
+			const { result } = await searched();
+			expect(result.current.hasMore).toBe(true);
+
+			let added: Promise<boolean> = Promise.resolve(false);
+			act(() => {
+				added = result.current.loadMore();
+			});
+			await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+			const url = new URL(fetchMock.mock.calls[2][0] as string, "http://x");
+			expect(url.pathname).toMatch(/\/properties\/search$/);
+			expect(url.searchParams.get("query")).toBe("smith");
+			expect(url.searchParams.get("offset")).toBe("50");
+
+			act(() => pending[2].resolve(page(50, 50, 120)));
+			expect(await added).toBe(true);
+			await waitFor(() => expect(result.current.results).toHaveLength(100));
+			expect(result.current.hasMore).toBe(true);
+		});
+
+		it("stops reporting more once the last batch arrives", async () => {
+			const { result } = await searched();
+			act(() => {
+				result.current.loadMore();
+			});
+			await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+			act(() => pending[2].resolve(page(50, 70, 120)));
+
+			await waitFor(() => expect(result.current.results).toHaveLength(120));
+			expect(result.current.hasMore).toBe(false);
+		});
+
+		it("drops a page that arrives after a new search started", async () => {
+			const { result } = await searched();
+			act(() => {
+				result.current.loadMore();
+			});
+			await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+
+			act(() => {
+				result.current.search("jones");
+			});
+			await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
+			act(() => pending[3].resolve(page(0, 10, 10)));
+
+			await waitFor(() => expect(result.current.results).toHaveLength(10));
+			expect(result.current.results[0]).toEqual({ id: "p0" });
+			expect(result.current.hasMore).toBe(false);
+		});
+	});
 });

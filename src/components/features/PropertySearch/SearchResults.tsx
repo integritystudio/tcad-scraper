@@ -16,6 +16,11 @@ interface PaginatedResultsGridProps {
 	results: Property[];
 	totalResults: number;
 	loading?: boolean;
+	/** The server holds rows beyond those loaded. */
+	hasMore?: boolean;
+	loadingMore?: boolean;
+	/** Fetch the next batch; resolves true when rows were added. */
+	onLoadMore?: () => Promise<boolean>;
 }
 
 // Keyed by searchQuery in the parent so a new search remounts this and
@@ -24,7 +29,16 @@ const PaginatedResultsGrid = ({
 	results,
 	totalResults,
 	loading,
+	hasMore = false,
+	loadingMore = false,
+	onLoadMore,
 }: PaginatedResultsGridProps) => {
+	// Page over the server's total while more rows can be fetched, so every
+	// match is reachable; once all are loaded, over exactly what is held.
+	const totalItems =
+		hasMore && onLoadMore
+			? Math.max(totalResults, results.length)
+			: results.length;
 	const {
 		currentPage,
 		totalPages,
@@ -35,9 +49,18 @@ const PaginatedResultsGrid = ({
 		goToNextPage,
 		goToPrevPage,
 	} = usePagination({
-		totalItems: results.length,
+		totalItems,
 		itemsPerPage: RESULTS_PER_PAGE,
 	});
+
+	const handleNext = async () => {
+		const nextPageEnd = Math.min(endIndex + RESULTS_PER_PAGE, totalItems);
+		if (nextPageEnd > results.length && hasMore && onLoadMore) {
+			// Don't advance onto a page that failed to load.
+			if (!(await onLoadMore())) return;
+		}
+		goToNextPage();
+	};
 
 	return (
 		<>
@@ -50,10 +73,12 @@ const PaginatedResultsGrid = ({
 			{totalPages > 1 && (
 				<div className={styles.pagination}>
 					<p>
-						Showing {startIndex + 1}-{endIndex} of{" "}
-						{results.length < totalResults
-							? `${results.length} loaded (${totalResults} total)`
-							: `${totalResults} results`}
+						Showing {startIndex + 1}-{Math.min(endIndex, results.length)} of{" "}
+						{hasMore && onLoadMore
+							? `${totalResults} results`
+							: results.length < totalResults
+								? `${results.length} loaded (${totalResults} total)`
+								: `${totalResults} results`}
 					</p>
 					<div className={styles.pageControls}>
 						<Button
@@ -67,11 +92,11 @@ const PaginatedResultsGrid = ({
 							Page {currentPage} of {totalPages}
 						</span>
 						<Button
-							onClick={goToNextPage}
-							disabled={!canGoNext || loading}
+							onClick={handleNext}
+							disabled={!canGoNext || loading || loadingMore}
 							variant="outline"
 						>
-							Next
+							{loadingMore ? "Loading…" : "Next"}
 						</Button>
 					</div>
 				</div>
@@ -90,6 +115,9 @@ interface SearchResultsProps {
 	answer?: string;
 	answerState?: AnswerBoxState;
 	statistics?: AnswerStatistics;
+	hasMore?: boolean;
+	loadingMore?: boolean;
+	onLoadMore?: () => Promise<boolean>;
 }
 
 export const SearchResults = ({
@@ -102,6 +130,9 @@ export const SearchResults = ({
 	answer,
 	answerState = "idle",
 	statistics,
+	hasMore,
+	loadingMore,
+	onLoadMore,
 }: SearchResultsProps) => {
 	if (error) {
 		return (
@@ -160,6 +191,9 @@ export const SearchResults = ({
 				results={results}
 				totalResults={totalResults}
 				loading={loading}
+				hasMore={hasMore}
+				loadingMore={loadingMore}
+				onLoadMore={onLoadMore}
 			/>
 		</div>
 	);

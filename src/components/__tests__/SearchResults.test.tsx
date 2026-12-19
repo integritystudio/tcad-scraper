@@ -6,8 +6,8 @@
  * the first 50 rows were fetched when fewer results are loaded than total.
  */
 
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import type { Property } from "../../types";
 import { SearchResults } from "../features/PropertySearch/SearchResults";
 
@@ -77,5 +77,70 @@ describe("SearchResults", () => {
 		expect(
 			screen.getByText(/Showing 1-12 of 50 loaded \(3000 total\)/),
 		).toBeInTheDocument();
+	});
+
+	describe("loading more (T22)", () => {
+		const fifty = Array.from({ length: 50 }, (_, i) => buildProperty(i));
+		const renderPaged = (onLoadMore: () => Promise<boolean>) =>
+			render(
+				<SearchResults
+					results={fifty}
+					totalResults={3000}
+					searchQuery="Smith"
+					hasMore
+					onLoadMore={onLoadMore}
+				/>,
+			);
+
+		it("pages over the server total when more rows can be fetched", () => {
+			renderPaged(vi.fn());
+			expect(
+				screen.getByText(/Showing 1-12 of 3000 results/),
+			).toBeInTheDocument();
+			expect(screen.getByText("Page 1 of 250")).toBeInTheDocument();
+		});
+
+		it("does not fetch while the next page is already loaded", async () => {
+			const onLoadMore = vi.fn().mockResolvedValue(true);
+			renderPaged(onLoadMore);
+
+			fireEvent.click(screen.getByRole("button", { name: "Next" }));
+
+			await screen.findByText("Page 2 of 250");
+			expect(onLoadMore).not.toHaveBeenCalled();
+		});
+
+		it("fetches the next batch before moving onto a page past the loaded rows", async () => {
+			const onLoadMore = vi.fn().mockResolvedValue(true);
+			renderPaged(onLoadMore);
+			const next = () =>
+				fireEvent.click(screen.getByRole("button", { name: "Next" }));
+
+			// Pages 2-4 end at rows 24, 36 and 48 — all loaded. Page 5 ends at 60.
+			for (const pageNo of [2, 3, 4]) {
+				next();
+				await screen.findByText(`Page ${pageNo} of 250`);
+			}
+			next();
+
+			await waitFor(() => expect(onLoadMore).toHaveBeenCalledTimes(1));
+			await screen.findByText("Page 5 of 250");
+		});
+
+		it("stays on the current page when loading more fails", async () => {
+			const onLoadMore = vi.fn().mockResolvedValue(false);
+			renderPaged(onLoadMore);
+			const next = () =>
+				fireEvent.click(screen.getByRole("button", { name: "Next" }));
+			for (const pageNo of [2, 3, 4]) {
+				next();
+				await screen.findByText(`Page ${pageNo} of 250`);
+			}
+
+			next();
+
+			await waitFor(() => expect(onLoadMore).toHaveBeenCalledTimes(1));
+			expect(screen.getByText("Page 4 of 250")).toBeInTheDocument();
+		});
 	});
 });
