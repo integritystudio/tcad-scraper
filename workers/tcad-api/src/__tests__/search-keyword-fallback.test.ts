@@ -279,6 +279,17 @@ describe("POST /api/properties/search — keyword fallback", () => {
 			expect(kv.store.size).toBe(0);
 		});
 
+		it("evicts the cached filter when the query fails for any reason", async () => {
+			vi.mocked(parseNaturalLanguageQuery).mockResolvedValueOnce(aiFilter);
+			mockFindMany.mockRejectedValueOnce(new Error("D1_ERROR: overloaded"));
+			const kv = fakeKv();
+
+			expect((await page(kv, 0)).status).toBe(503);
+
+			expect(kv.delete).toHaveBeenCalledTimes(1);
+			expect(kv.store.size).toBe(0);
+		});
+
 		it("does not cache a keyword-fallback answer", async () => {
 			// parseNaturalLanguageQuery rejects by default in this file.
 			mockQueryRaw.mockResolvedValue([{ total: 0 }]);

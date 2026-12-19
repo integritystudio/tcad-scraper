@@ -415,9 +415,10 @@ const runNaturalLanguageSearch = async (
 		// about 1 request in 7 for that query (2026-12-18). The question is
 		// still answerable by keyword, so answer it that way, not with a 503.
 		const cause = err instanceof Error ? err.cause : undefined;
+		// Whatever failed, don't keep a cached filter that may be the cause:
+		// every later page of this query would replay it for the cache's hour.
+		if (!wasDegraded) await kv?.delete(cacheKey).catch(() => undefined);
 		if (!wasDegraded && isPrismaValidationError(cause)) {
-			// Don't keep serving a filter Prisma rejects to every later page.
-			await kv?.delete(cacheKey).catch(() => undefined);
 			await useKeywordFallback(
 				`AI filter rejected by Prisma (${getErrorMessage(cause).slice(-200)})`,
 			);
