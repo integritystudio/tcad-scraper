@@ -418,7 +418,9 @@ function cityCandidates(tokens: string[]): string[] {
 /**
  * Resolve which subject token names a city, by equality against the indexed
  * `city` column. Equality is the whole point: `city = 'AUSTIN'` uses
- * properties_city_appraised_value_idx and returned the top 10 by value in 8.9ms
+ * a city + appraised_value index (since migration 0008,
+ * properties_is_latest_city_appraised_value_idx; measured on its predecessor,
+ * properties_city_appraised_value_idx) and returned the top 10 by value in 8.9ms
  * on production D1, while `city LIKE 'AUSTIN%'` cannot use that index at all
  * (SQLite will not drive a BINARY-collation index from a case-insensitive LIKE)
  * and took 5,323ms for the same rows — a ~600x difference.
