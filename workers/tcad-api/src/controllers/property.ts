@@ -14,6 +14,11 @@ import {
 import { notFound, unavailable } from "../../../../utils/http-errors";
 import { TIME_MS } from "../../../../utils/units";
 import type { AppEnv } from "../bindings";
+import {
+	type CityStatsRow,
+	planCityFilter,
+	statisticsFromCityRows,
+} from "../lib/city-stats";
 import { apiKeyAuth, validateBody, validateQuery } from "../middleware/auth";
 import type {
 	AnswerStatistics,
@@ -196,7 +201,8 @@ const runNaturalLanguageSearch = async (
 	const kv = c.env.RESPONSE_CACHE as KVNamespace | undefined;
 	const cacheKey = await parseCacheKey(query);
 
-	let whereClause: Prisma.PropertyWhereInput;
+	// Always reassigned below, by the AI parse or by useKeywordFallback.
+	let whereClause: Prisma.PropertyWhereInput = {};
 	let orderBy: Prisma.PropertyOrderByWithRelationInput | undefined;
 	let explanation: string | undefined;
 	let answer: string | undefined;
@@ -210,6 +216,9 @@ const runNaturalLanguageSearch = async (
 	// response must not be served from the edge for the full TTL, since the AI
 	// providers may recover before the cache entry expires.
 	let wasDegraded = false;
+	// Set when the AI's filter is a single city: its city_stats rows, which
+	// supply the total and statistics without a scan (T19).
+	let cityOnlyRows: CityStatsRow[] | undefined;
 
 	// Degrade to FTS5 keyword search: used when no AI provider answers, and
 	// when the filter a provider wrote is one Prisma rejects.
@@ -237,6 +246,7 @@ const runNaturalLanguageSearch = async (
 		answer = undefined;
 		answerType = undefined;
 		ftsPrecomputedTotal = fallback.precomputedTotal;
+		cityOnlyRows = undefined;
 	};
 
 	try {
@@ -270,6 +280,12 @@ const runNaturalLanguageSearch = async (
 		await useKeywordFallback(
 			`AI query parsing failed (${getErrorMessage(err)})`,
 		);
+	}
+
+	if (!wasDegraded) {
+		const plan = await planCityFilter(c.env.DB, whereClause);
+		whereClause = plan.whereClause;
+		cityOnlyRows = plan.cityOnlyRows;
 	}
 
 	const respond = async () => {
@@ -314,7 +330,17 @@ const runNaturalLanguageSearch = async (
 			// statistics only on the first page (the client reads them only
 			// there), and the total from the aggregate's _count rather than a
 			// separate count() scan.
-			if (answer && offset === 0 && ftsPrecomputedTotal === undefined) {
+			if (cityOnlyRows) {
+				// city_stats already holds the total and statistics (refreshed
+				// hourly, so the total can trail a fresh scrape by a few rows).
+				const fromStats = statisticsFromCityRows(cityOnlyRows);
+				properties = await findPage;
+				total = fromStats.total;
+				if (answer && offset === 0 && total > 0) {
+					statistics = fromStats.statistics;
+					formattedAnswer = formatAnswer(answer, total, statistics);
+				}
+			} else if (answer && offset === 0 && ftsPrecomputedTotal === undefined) {
 				const [page, aggregates, cityStats, typeStats] = await Promise.all([
 					findPage,
 					prisma.property.aggregate({
@@ -365,18 +391,7 @@ const runNaturalLanguageSearch = async (
 						})),
 					};
 
-					formattedAnswer = answer
-						.replace("{count}", total.toLocaleString())
-						.replace(
-							"{totalValue}",
-							statistics.totalValue
-								? new Intl.NumberFormat("en-US", {
-										style: "currency",
-										currency: "USD",
-										maximumFractionDigits: 0,
-									}).format(statistics.totalValue)
-								: "$0",
-						);
+					formattedAnswer = formatAnswer(answer, total, statistics);
 				}
 			} else {
 				[properties, total] = await Promise.all([
@@ -464,6 +479,24 @@ const D1_OVERLOAD_RETRY_MS = 1500;
 /** D1's per-database rate limit: "Too many resources consumed within a 10 second window". */
 function isD1OverloadError(err: unknown): boolean {
 	return getErrorMessage(err).includes("D1 DB is overloaded");
+}
+
+/** Fill the AI's answer template with the computed count and total value. */
+function formatAnswer(
+	answer: string,
+	total: number,
+	statistics: AnswerStatistics,
+): string {
+	return answer.replace("{count}", total.toLocaleString()).replace(
+		"{totalValue}",
+		statistics.totalValue
+			? new Intl.NumberFormat("en-US", {
+					style: "currency",
+					currency: "USD",
+					maximumFractionDigits: 0,
+				}).format(statistics.totalValue)
+			: "$0",
+	);
 }
 
 /** Prisma's client-side rejection of a malformed query (never reaches D1). */

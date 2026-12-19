@@ -20,3 +20,9 @@ declare module "node:sqlite" {
 		prepare(sql: string): StatementSync;
 	}
 }
+
+/** Vite's `?raw` import: a file's text, used to load migration SQL in tests. */
+declare module "*?raw" {
+	const text: string;
+	export default text;
+}

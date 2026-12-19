@@ -113,6 +113,7 @@ model Property {
   @@index([appraisedValue])
   @@index([year])
   @@index([isLatest])
+  @@index([isLatest, city, scrapedAt])
   @@index([city, propType])
   @@index([city, appraisedValue])
   @@index([propType, appraisedValue])
@@ -197,4 +198,18 @@ model ApiUsageLog {
   @@index([success])
   @@index([model])
   @@map("api_usage_logs")
+}
+
+/// Per-city statistics over each property's latest row (migration 0007),
+/// refreshed hourly by src/lib/city-stats.ts. Read with raw SQL.
+model CityStats {
+  city          String @id
+  propertyCount Int    @map("property_count")
+  totalValue    Float  @map("total_value")
+  minValue      Float  @map("min_value")
+  maxValue      Float  @map("max_value")
+  propTypes     String @map("prop_types")
+  updatedAt     String @map("updated_at")
+
+  @@map("city_stats")
 }

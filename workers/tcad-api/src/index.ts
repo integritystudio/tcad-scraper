@@ -17,6 +17,7 @@ import type { AppEnv, Env } from "./bindings";
 import { apiUsageRoutes } from "./controllers/api-usage";
 import { propertyRoutes } from "./controllers/property";
 import { createPrisma } from "./db";
+import { refreshCityStats } from "./lib/city-stats";
 import { dateToEpoch, nowEpoch } from "./utils/epoch-dates";
 import { getErrorMessage } from "./utils/error-helpers";
 
@@ -170,7 +171,8 @@ const worker = {
 			case "*/4 * * * *":
 				return refreshToken(env);
 			case "0 * * * *":
-				return cleanupStaleJobs(env);
+				await cleanupStaleJobs(env);
+				return refreshCityStatsCron(env);
 			case "0 3 * * *":
 				// Search term optimization — placeholder for future implementation
 				console.log("Search term optimization cron fired");
@@ -205,6 +207,17 @@ async function refreshToken(env: Env): Promise<void> {
 		console.log("Token refreshed and cached in KV");
 	} catch (err) {
 		console.error("Token refresh error:", err);
+	}
+}
+
+/** Rebuild the per-city search statistics (T19, migration 0007). */
+async function refreshCityStatsCron(env: Env): Promise<void> {
+	try {
+		const cities = await refreshCityStats(env.DB);
+		console.log(JSON.stringify({ event: "city_stats_refreshed", cities }));
+	} catch (err) {
+		console.error(`City stats refresh failed: ${getErrorMessage(err)}`);
+		Sentry.captureException(err);
 	}
 }
 
