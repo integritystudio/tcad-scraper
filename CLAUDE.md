@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-**Last Updated**: December 18, 2026 | **Version**: 6.13
+**Last Updated**: December 18, 2026 | **Version**: 6.14
 
 ## Project Overview
 
@@ -133,6 +133,10 @@ npx wrangler secret put <NAME>                     # Set secret
 npx prisma generate
 npx wrangler d1 execute tcad-db --local --file prisma/migrations/0001_init.sql  # seed local
 npx wrangler d1 execute tcad-db --remote --command "SELECT COUNT(*) FROM properties WHERE year = 2025"
+# Apply a migration to production — there is no d1 migrations table; each file is executed once, by hand, in order.
+# Apply it BEFORE deploying code that reads the new column, or every query touching it 503s
+doppler run -p integrity-studio -c prd -- sh -c \
+  'CLOUDFLARE_API_TOKEN=$CLOUDFLARE_D1_TOKEN npx wrangler d1 execute tcad-db --remote --file prisma/migrations/0006_property_is_latest.sql --yes'
 npx wrangler d1 execute tcad-db --remote --command "SELECT search_term, total_results, total_searches, success_rate FROM search_term_analytics WHERE total_results > 0 ORDER BY total_results DESC LIMIT 50"
 
 # D1 access when wrangler OAuth is expired — use CLOUDFLARE_D1_TOKEN (Doppler, dev + prd):
@@ -149,6 +153,8 @@ doppler run -p integrity-studio -c prd -- sh -c 'curl -s -X POST \
 npx vitest run               # Frontend unit tests (a few seconds; `npm test` = watch mode)
 npm run test:coverage        # Frontend coverage report
 npm run test:e2e             # E2E; visual specs are macOS-only, so some skip on Linux CI
+npx playwright install chromium-headless-shell  # once per Playwright upgrade, or every test fails "Executable doesn't exist"
+npm run lint                 # = `biome check .`, what CI runs; Biome 2.6 also formats markdown + YAML
 cd workers/tcad-api && npm test        # Workers tests
 npx vitest run --dir scripts --config scripts/vitest.config.ts  # Scripts tests
 npx vitest run --dir link-check --config link-check/vitest.config.ts  # External links (weekly cron, not in the unit suite)
@@ -195,6 +201,7 @@ TCAD_YEAR=2026 doppler run -- npx tsx scripts/enqueue-tail-terms.ts [--phase N]
 - **Hyphens are part of the token, and prefix matching does not cross them** — `mo-pac` returned 966 matches while `mopa` returned 46. Hyphenated street names (`MO-PAC`, `BLAKE-MANOR`) must be typed with the hyphen
 - **The TCAD search API returns no state category code** (A/B/C1/F1/L1/M1/XV…). Its raw response is captured in `scraper.workflow.ts`'s raw interface and persisted to 88 D1 columns (`UPSERT_COLUMNS`); the category-shaped candidates are all something else — `as_code` is subdivision (A0024, S20976), `use_cd` is a use code (1, 61, "AFF PRG"), `sic_cd` is SIC industry, `market_area` is appraisal area. Coverage cannot be reconciled against the certified totals per-category without a different data source. The same gap affects search: `prop_type` holds only `R` (real property, homes and businesses alike), `P` (business personal property), `MH` and `MN`, so it cannot express residential/commercial/industrial. Since 2026-12-18 the search prompt (`SYSTEM_PROMPT` in `claude.service.ts`) approximates those categories with `zoning` prefixes (mostly City of Austin codes: `SF`/`MF`/`R-`… residential, `CS`/`GR`/`LR`/`CBD`… commercial, `LI`/`MI`/`IP` industrial) and requires a caveat in `explanation`. Before that, the prompt suggested `propType: "Commercial"`, which matched 0 rows. Zoning is sparse: ~26% of 2025 rows and ~50% of 2026 rows have a real value (`"0"` means none); search reads mostly 2026 rows (see `is_latest` below), so the caveat says about half. A zero result can be genuine: Round Rock's Travis County slice has no zoning in 2025 and is almost all `SF-S` in 2026
 - **Natural-language search covers every roll year, one row per property** (since 2026-12-18; before that it read only `DISPLAY_YEAR = 2025`). It filters on `properties.is_latest = 1` (migration 0006): the property's newest year, so a property held for 2025 and 2026 shows and counts once, at its 2026 values, and one held for a single year still appears (6,473 are 2025-only, 12,078 2026-only). Each result carries `earlier_years` for the card's year-over-year line. The flag is stored because computing it per request (`NOT EXISTS` a later year) took 9 s on D1. `bulkUpsert` recomputes it for every property_id it writes, in the same `db.batch()`, so a new roll year flips it as it is scraped; `scripts/backfill-is-latest.ts` set it for rows that existed before the migration. Any other writer to `properties` must do the same, or the property shows twice or not at all. The list, stats and filter routes still use `DISPLAY_YEAR`
+- **Every UPDATE on `properties` rewrites the row's FTS entry** — the `properties_fts_au` trigger (migration 0004) fires on any column, not just the indexed text, so a flag-only update costs several writes per row. Two consequences: maintenance UPDATEs must skip rows whose value would not change (`buildIsLatestStatements` adds `AND is_latest != <new>`; before that, every scrape rewrote the FTS entry of every row it touched), and bulk UPDATEs must be paced — the `is_latest` backfill cleared ~100k writes per 20k-row range at <1 s each and tripped "D1 DB is overloaded. Too many resources consumed within a 10 second window" after 13 back-to-back ranges (2026-12-18). It is a rate limit, not a size limit: pausing 2 s between ranges and retrying with backoff finished the remaining 480k rows. The 30 s per-query cap is the other bound; walk the table in rowid ranges
 - **Env vars**: `TCAD_YEAR` is the only one (wrangler.toml `vars`). The chunk sizes are **source constants, not env vars** — `UPSERT_CHUNK_SIZE = 50`, `UPSERT_COLUMNS = 88`, `DEDUPE_KV_CHUNK_SIZE = 2000`, all in `workers/tcad-api/src/utils/constants.ts`. `DEDUPE_KV_CHUNK_SIZE` bounds rows per KV value in the workflow's dedupe step: a KV value caps at 25 MiB and the 88-column capture runs ~1.7 KB/row, so a ~17k-row term serialized to 28.8 MB and failed the job outright (incident 2026-08-08)
 
 ---
@@ -227,6 +234,8 @@ TCAD_YEAR=2026 doppler run -- npx tsx scripts/enqueue-tail-terms.ts [--phase N]
 | API 522/unreachable | Check Cloudflare dashboard; `wrangler tail` for errors |
 | D1 date corruption | Dates stored as ISO 8601 instead of epoch ms; re-scrape affected records |
 | D1 `SQLITE_CONSTRAINT` | Data type mismatch or missing required field in create call |
+| CI lint fails on a `.md`/`.yml` file | Biome 2.6 formats markdown and YAML, not just TS. `npx biome check --write .` and commit the result as its own `style:` commit; 33 docs/workflow files had to be reformatted after the 2.6 upgrade |
+| E2E a11y specs fail after a dependency bump | Usually a newer axe-core adding a rule, not a regression in our code — but the finding is real. axe-core 4.14 flagged `label-content-name-mismatch` on the header badge (accessible name did not contain its visible text, WCAG 2.5.3). Fix the markup; don't disable the rule |
 | A doc quotes a test count | Don't trust it — re-run the suite. `CLAUDE.md` no longer pins counts for this reason; `BACKLOG.md`'s header still does, and `/backlog-migrate` can overwrite it with a stale value (regressed 55→52 on 2026-08-06). Verify with the commands under [Testing](#common-commands) before repeating a number from any doc |
 
 ---
