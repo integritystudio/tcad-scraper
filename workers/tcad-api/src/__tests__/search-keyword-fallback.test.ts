@@ -11,6 +11,8 @@ import { app } from "../index";
 import { parseNaturalLanguageQuery } from "../lib/claude.service";
 import { FTS_MAX_PAGE_SIZE } from "../utils/constants";
 
+// Captured before any test fakes timers, for settle()'s real-time yields.
+const realSetTimeout = globalThis.setTimeout;
 const mockFindMany = vi.fn();
 const mockEarlierYears = vi.fn();
 const mockCount = vi.fn();
@@ -238,15 +240,18 @@ describe("POST /api/properties/search — keyword fallback", () => {
 			},
 			provider: "anthropic" as const,
 		};
-		// Advance the fake clock until the request settles: its retry timer is
-		// scheduled only after several awaits, so one runAllTimers can miss it.
+		// Advance the fake clock until the request settles. Its retry timer is
+		// scheduled only after awaits that take real time (a dynamic import), so
+		// a tight loop of fake-clock steps can finish before the timer exists:
+		// that timed out on CI (2026-12-19). Yield real time between steps.
 		const settle = async (pending: Promise<Response>) => {
-			let done: Response | undefined;
-			pending.then((r) => {
-				done = r;
+			let done = false;
+			pending.then(() => {
+				done = true;
 			});
-			for (let i = 0; i < 50 && !done; i++) {
+			for (let i = 0; i < 400 && !done; i++) {
 				await vi.advanceTimersByTimeAsync(100);
+				await new Promise((r) => realSetTimeout(r, 5));
 			}
 			return pending;
 		};
