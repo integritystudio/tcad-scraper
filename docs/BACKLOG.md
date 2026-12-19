@@ -79,6 +79,8 @@ Failing queries in the log: 8 `findMany`, 6 `aggregate`, 3 `groupBy`. Next optio
 - add `(is_latest, city, prop_type)`;
 - drop the four city-leading indexes that have neither `year` nor `is_latest` first (`city`, `city+prop_type`, `city+appraised_value`, `city+prop_type+appraised_value`). Every remaining query filters on one of those two columns, so these indexes now only mislead the planner, which has no `sqlite_stat1`, and cost writes. Check the list, stats and filter routes' plans before dropping them.
 
+**Done 2026-12-19, migration 0008, applied to production in 12.4 s**: dropped the four city-leading indexes and added `(is_latest, city, prop_type)` and `(is_latest, city, appraised_value)`. The second replaces `properties_city_appraised_value_idx`: without it, "most valuable in <city>" would have read and sorted every row of the city. Before applying, local plans built from the migrations checked nine queries: search page, grouped statistics, superlative, keyword city count, both `/stats` groupBys, two list-route filters, and the `city_stats` refresh. All use an `is_latest` or `year` index. One minor change: the list route's city plus value-range filter now uses `(year, city)` instead of a range seek. In production, the grouped statistics read 316,156 → 160,751 rows (213 ms), and the Austin page and "most valuable in Austin" read 50 each. a1af99d (the grouped pass) is still not deployed.
+
 #### ~~T20: Street searches miss TCAD's abbreviated address format~~ [Done]
 
 **Priority**: P2 | **Source**: E2E triage (2026-12-18)
