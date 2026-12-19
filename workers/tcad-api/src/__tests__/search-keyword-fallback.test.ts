@@ -210,6 +210,86 @@ describe("POST /api/properties/search — keyword fallback", () => {
 		expect(res.headers.get("Cache-Control") ?? "").not.toContain("no-store");
 	});
 
+	describe("parsed-query cache", () => {
+		const fakeKv = () => {
+			const store = new Map<string, string>();
+			return {
+				store,
+				get: vi.fn(async (k: string) => store.get(k) ?? null),
+				put: vi.fn(async (k: string, v: string) => {
+					store.set(k, v);
+				}),
+				delete: vi.fn(async (k: string) => {
+					store.delete(k);
+				}),
+			};
+		};
+		const aiFilter = {
+			filters: {
+				whereClause: { city: { contains: "Austin" } },
+				explanation: "Properties in Austin",
+			},
+			provider: "anthropic" as const,
+		};
+		const page = (kv: ReturnType<typeof fakeKv>, offset: number) =>
+			app.request(
+				"/api/properties/search",
+				{
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						query: "properties in Austin",
+						limit: 50,
+						offset,
+					}),
+				},
+				{ ...TEST_ENV, RESPONSE_CACHE: kv },
+			);
+
+		it("parses a query once and reuses the filter for later pages", async () => {
+			// Models vary their filter run to run; page 2 must page through the
+			// same result set as page 1.
+			vi.mocked(parseNaturalLanguageQuery).mockResolvedValueOnce(aiFilter);
+			const kv = fakeKv();
+
+			expect((await page(kv, 0)).status).toBe(200);
+			expect((await page(kv, 50)).status).toBe(200);
+
+			expect(parseNaturalLanguageQuery).toHaveBeenCalledTimes(1);
+			expect(kv.put).toHaveBeenCalledTimes(1);
+			expect(mockFindMany).toHaveBeenLastCalledWith(
+				expect.objectContaining({
+					where: { city: { contains: "Austin" }, isLatest: true },
+					skip: 50,
+				}),
+			);
+		});
+
+		it("evicts a cached filter that Prisma rejects", async () => {
+			vi.mocked(parseNaturalLanguageQuery).mockResolvedValueOnce(aiFilter);
+			mockQueryRaw.mockResolvedValue([{ total: 0 }]);
+			const err = new Error("Argument `name` is missing.");
+			err.name = "PrismaClientValidationError";
+			mockFindMany.mockRejectedValueOnce(err).mockResolvedValue([]);
+			const kv = fakeKv();
+
+			expect((await page(kv, 0)).status).toBe(200);
+
+			expect(kv.delete).toHaveBeenCalledTimes(1);
+			expect(kv.store.size).toBe(0);
+		});
+
+		it("does not cache a keyword-fallback answer", async () => {
+			// parseNaturalLanguageQuery rejects by default in this file.
+			mockQueryRaw.mockResolvedValue([{ total: 0 }]);
+			const kv = fakeKv();
+
+			expect((await page(kv, 0)).status).toBe(200);
+
+			expect(kv.put).not.toHaveBeenCalled();
+		});
+	});
+
 	// 2026-12-18: for "unclaimed" the model sometimes wrote { name: null }.
 	// `name` is required, so Prisma rejected the query before it reached D1 and
 	// the route answered 503 "Database query failed" about 1 request in 7.

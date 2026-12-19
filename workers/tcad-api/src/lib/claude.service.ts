@@ -505,3 +505,36 @@ function logFallback(failure: ProviderFailure, next: AiProvider): void {
 		message: `${from} failed (${failure.reason}); falling back to ${to}`,
 	});
 }
+
+// ── Parsed-query cache ───────────────────────────────────────────────
+
+/** How long a parsed query is reused. Long enough to page through results. */
+export const PARSE_CACHE_TTL_SECONDS = 3600;
+
+/**
+ * KV key for a query's parsed filters. Paging re-requests /search with a new
+ * offset, and the models do not write the same filter twice — "unclaimed"
+ * produced at least five different where clauses in 25 runs (2026-12-18) — so
+ * without a shared parse, page 2 can page through a different result set than
+ * page 1. Hashing SYSTEM_PROMPT into the key retires every entry when the
+ * prompt changes. SHA-256 also keeps the key under KV's 512-byte limit for a
+ * 500-character query.
+ */
+export async function parseCacheKey(query: string): Promise<string> {
+	const bytes = new TextEncoder().encode(`${SYSTEM_PROMPT}\n${query.trim()}`);
+	const digest = await crypto.subtle.digest("SHA-256", bytes);
+	const hex = [...new Uint8Array(digest)]
+		.map((b) => b.toString(16).padStart(2, "0"))
+		.join("");
+	return `nlq:${hex}`;
+}
+
+/** Parse a cached entry, or null if it is missing or no longer valid. */
+export function readCachedFilters(raw: string | null): SearchFilters | null {
+	if (raw === null) return null;
+	try {
+		return parseFilters(raw, "cache");
+	} catch {
+		return null;
+	}
+}

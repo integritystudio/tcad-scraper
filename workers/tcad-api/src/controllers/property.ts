@@ -183,9 +183,18 @@ const runNaturalLanguageSearch = async (
 	const prisma = c.get("prisma");
 
 	// Import claude service dynamically to keep this file focused
-	const { parseNaturalLanguageQuery, sanitizeWhereClause } = await import(
-		"../lib/claude.service"
-	);
+	const {
+		parseNaturalLanguageQuery,
+		sanitizeWhereClause,
+		parseCacheKey,
+		readCachedFilters,
+		PARSE_CACHE_TTL_SECONDS,
+	} = await import("../lib/claude.service");
+
+	// One parse per query, shared by every page of its results (see
+	// parseCacheKey). Optional so tests and local dev without KV still work.
+	const kv = c.env.RESPONSE_CACHE as KVNamespace | undefined;
+	const cacheKey = await parseCacheKey(query);
 
 	let whereClause: Prisma.PropertyWhereInput;
 	let orderBy: Prisma.PropertyOrderByWithRelationInput | undefined;
@@ -231,11 +240,24 @@ const runNaturalLanguageSearch = async (
 	};
 
 	try {
-		const { filters: parsed } = await parseNaturalLanguageQuery(query, {
-			anthropic: c.env.ANTHROPIC_API_KEY,
-			openai: c.env.OPENAI_API_KEY,
-			grok: c.env.XAI_API_KEY,
-		});
+		let parsed = readCachedFilters(
+			kv ? await kv.get(cacheKey).catch(() => null) : null,
+		);
+		if (!parsed) {
+			({ filters: parsed } = await parseNaturalLanguageQuery(query, {
+				anthropic: c.env.ANTHROPIC_API_KEY,
+				openai: c.env.OPENAI_API_KEY,
+				grok: c.env.XAI_API_KEY,
+			}));
+			// Best effort: a failed write only costs a re-parse next time.
+			await kv
+				?.put(cacheKey, JSON.stringify(parsed), {
+					expirationTtl: PARSE_CACHE_TTL_SECONDS,
+				})
+				.catch((err: unknown) =>
+					console.warn(`Parse cache write failed: ${getErrorMessage(err)}`),
+				);
+		}
 		whereClause = sanitizeWhereClause(
 			parsed.whereClause,
 		) as Prisma.PropertyWhereInput;
@@ -394,6 +416,8 @@ const runNaturalLanguageSearch = async (
 		// still answerable by keyword, so answer it that way, not with a 503.
 		const cause = err instanceof Error ? err.cause : undefined;
 		if (!wasDegraded && isPrismaValidationError(cause)) {
+			// Don't keep serving a filter Prisma rejects to every later page.
+			await kv?.delete(cacheKey).catch(() => undefined);
 			await useKeywordFallback(
 				`AI filter rejected by Prisma (${getErrorMessage(cause).slice(-200)})`,
 			);
