@@ -29,6 +29,9 @@ describe("abbreviateStreetAddress", () => {
 		"Streetman",
 		// Already abbreviated.
 		"123 Main St",
+		// No street name before the type: "ST" alone would match WEST, EAST.
+		"Street",
+		" Drive",
 	])("leaves %s alone", (input) => {
 		expect(abbreviateStreetAddress(input)).toBe(input);
 	});
@@ -55,6 +58,11 @@ describe("sanitizeWhereClause", () => {
 
 	it("does not touch non-address fields", () => {
 		const clause = { name: { contains: "Street Holdings LLC" } };
+		expect(sanitizeWhereClause(clause)).toEqual(clause);
+	});
+
+	it("leaves a bare street type in an address filter as written", () => {
+		const clause = { propertyAddress: { contains: "Street" } };
 		expect(sanitizeWhereClause(clause)).toEqual(clause);
 	});
 

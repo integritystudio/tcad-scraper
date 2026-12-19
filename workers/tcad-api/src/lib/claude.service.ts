@@ -126,7 +126,12 @@ export function sanitizeWhereClause(
 	const sanitized = { ...clause };
 	for (const [key, value] of Object.entries(sanitized)) {
 		if (ADDRESS_FIELDS.has(key)) {
-			sanitized[key] = normalizeAddressFilter(value);
+			sanitized[key] = normalizeAddressFilter(
+				value,
+				key === "streetSuffix"
+					? abbreviateStreetSuffix
+					: abbreviateStreetAddress,
+			);
 			continue;
 		}
 		if (value && typeof value === "object" && !Array.isArray(value)) {
@@ -183,8 +188,10 @@ const DIRECTION_ABBREVIATIONS: Record<string, string> = {
 	WEST: "W",
 };
 
+// The lookbehind requires a street name first. A bare "Street" stays as it
+// is: as "ST" in a `contains` filter it would match WEST, EAST and FOREST.
 const TRAILING_STREET_TYPE = new RegExp(
-	`\\b(${Object.keys(STREET_TYPE_ABBREVIATIONS).join("|")})(\\W*)$`,
+	`(?<=\\S\\s+)\\b(${Object.keys(STREET_TYPE_ABBREVIATIONS).join("|")})(\\W*)$`,
 	"i",
 );
 const DIRECTION_BEFORE_NUMBER = new RegExp(
@@ -192,7 +199,15 @@ const DIRECTION_BEFORE_NUMBER = new RegExp(
 	"gi",
 );
 
-/** Address columns whose values follow TCAD's abbreviated form. */
+/**
+ * Address columns whose values follow TCAD's abbreviated form.
+ *
+ * Known residue, accepted: the rewrite has no word boundary on its output, so
+ * `contains: "Cedar ST"` also matches CEDAR STONE. Measured 2026-12-19 against
+ * whole-word matches: 0 extra rows for OAK ST, MAIN ST, PARK RD, RIVER RD and
+ * CONGRESS AVE; 1 for LAKE DR and HILL DR; 21 of 159 for CEDAR ST. Before the
+ * rewrite these filters matched nothing at all.
+ */
 const ADDRESS_FIELDS = new Set([
 	"propertyAddress",
 	"fullSitus",
@@ -224,18 +239,27 @@ export function abbreviateStreetAddress(value: string): string {
 }
 
 /** Apply abbreviateStreetAddress to an address field's filter, any shape. */
-function normalizeAddressFilter(value: unknown): unknown {
-	if (typeof value === "string") return abbreviateStreetAddress(value);
-	if (Array.isArray(value)) return value.map(normalizeAddressFilter);
+function normalizeAddressFilter(
+	value: unknown,
+	rewrite: (s: string) => string,
+): unknown {
+	if (typeof value === "string") return rewrite(value);
+	if (Array.isArray(value))
+		return value.map((v) => normalizeAddressFilter(v, rewrite));
 	if (value && typeof value === "object") {
 		const out: Record<string, unknown> = {};
 		for (const [op, operand] of Object.entries(value)) {
 			if (op === "mode") continue; // see sanitizeWhereClause
-			out[op] = normalizeAddressFilter(operand);
+			out[op] = normalizeAddressFilter(operand, rewrite);
 		}
 		return out;
 	}
 	return value;
+}
+
+/** streetSuffix holds only the type, so map the whole value. */
+function abbreviateStreetSuffix(value: string): string {
+	return STREET_TYPE_ABBREVIATIONS[value.trim().toUpperCase()] ?? value;
 }
 
 /** Which upstream actually answered, in fallback order. */
