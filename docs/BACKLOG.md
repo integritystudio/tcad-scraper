@@ -153,3 +153,44 @@ T20 rewrites "Oak Street" to "Oak ST", but a `contains` filter has no word bound
 - 21 extra of 159 for CEDAR ST.
 
 Accepted for now, since before the rewrite these filters matched nothing. The fix is to emit `{ OR: [{ endsWith: "X ST" }, { contains: "X ST " }] }`, but that means rewriting the parent clause, not just the field's operand. -- `workers/tcad-api/src/lib/claude.service.ts` (`ADDRESS_FIELDS` comment)
+
+#### T29: City values the alias tables leave unmapped are missing from city searches
+
+**Priority**: P4 | **Source**: city-alias work, b2cfb41 (2026-12-19)
+`city-aliases.ts` maps 142 misspellings and 41 combined values, which takes `city_stats` from 399 values to 183 names. The rest are left out on purpose, so a search for their city never returns them:
+
+- ambiguous: `CEDAR` (Cedar Park or Cedar Creek), `MAN` (Manor or Manchaca), `COPELAND` (probably Coupland), `WESTLAKE`, `WEST LAKE`, `LAKEWOOD`, `AISTOM`;
+- prefixed: `106 AUSTIN`, `400 AUSTIN`, `102-133 AUSTIN`, `A AUSTIN`, `ST AUSTIN` and similar, about 15 rows that probably belong to Austin;
+- districts and placeholders: `PFLUGERVILLE ISD`, `TCESD 3`, `*CITY OF AUSTIN`, `*VARIOUS LOC` (13), ZIP codes.
+
+The tables are also static. A new scrape can add a misspelling that no one maps. Fix: resolve the ambiguous ones from each property's `zip` or coordinates, where present. Add a check, run after the hourly `city_stats` refresh or as a script, that lists values with no mapping and fewer than 100 properties, so new variants surface. -- `workers/tcad-api/src/lib/city-aliases.ts`
+
+#### T30: Large or numerous city filters can exceed the bind limit
+
+**Priority**: P4 | **Source**: city-alias work, b2cfb41 (2026-12-19)
+`planCityFilter` caps variant *expansion* at `CITY_IN_MAX_VALUES` (80) per where clause. It does not cap the *direct* matches. A broad filter such as `city contains "a"` matches 252 of the 399 values. The rewrite turns that into a 252-value `IN` list, and the search then fails with "too many SQL variables" (503). Before 9aa2fb0 the same filter ran as a LIKE scan. The cap also degrades silently:
+
+- "Austin or Pflugerville" gives Austin its 71 values, and Pflugerville then gets only its 11 direct matches, not its 44;
+- Austin alone sits at 71 of 80, so a few new Austin variants would drop it back to direct matches.
+
+Fix: leave a filter as written (a LIKE scan) when its direct matches exceed the budget. Log when expansion falls back. -- `workers/tcad-api/src/lib/city-stats.ts` (`expandCityVariants`, `planCityFilter`)
+
+#### T31: PRISMA_D1_MAX_BIND_VALUES is copied from the adapter by hand
+
+**Priority**: P4 | **Source**: 503 found while verifying the b2cfb41 deploy, fixed in 74b5888 (2026-12-19)
+Every search with 98+ results returned 503 from 810faf7 (2026-12-18) until 74b5888. `loadEarlierYears` chunked at D1's 100 minus one, but `@prisma/adapter-d1` 6.19.2 allows 98 bound values. The new constant (98) is read from the adapter's `dist/index.js` (`MAX_BIND_VALUES`), so an adapter upgrade can change the real limit without anyone noticing. No test covers it: the unit tests mock Prisma, and nothing sends a 98-row page through the adapter. Fix: a test that fails when the installed adapter's `maxBindValues` differs from the constant. Add an E2E or smoke check that runs a natural-language search with 98+ results. -- `workers/tcad-api/src/utils/constants.ts`, `workers/tcad-api/src/controllers/property.ts` (`loadEarlierYears`)
+
+#### T32: The city-count answer path has no route-level test
+
+**Priority**: P4 | **Source**: b2cfb41 (2026-12-19)
+`countCities`, `citiesOf` and `expandCityVariants` are unit-tested, but nothing tests the route path that uses them: `fillCityCounts`, the `CITY_COUNT_PLACEHOLDER` check, `loadAllCityStats` for an empty filter, and the `groupBy` fallback for other filters. The `${totalValue}` to `{totalValue}` rewrite in `formatAnswer` is also untested. Production was checked by hand: "how many cities are in tcad" answered 27 and 183. Fix: route tests in the style of `search-keyword-fallback.test.ts`, with a stubbed parse returning `{cityCount}` / `{majorCityCount}` templates. -- `workers/tcad-api/src/controllers/property.ts`
+
+#### T33: Decide whether the "how many cities" answer keeps the distinct-name count (review)
+
+**Priority**: P5 | **Source**: city count fix, b2cfb41 (2026-12-19)
+The answer reads "There are 27 cities with at least 100 properties; 183 distinct city names appear in the records, most of the rest misspellings and variants." After T29's folding, 183 mostly counts the unmapped values: districts, ZIP codes, prefixed values. It describes data quality rather than geography. The user was asked whether to drop it and has not answered. If it goes, remove `{cityCount}` from the example in `SYSTEM_PROMPT`. Changing the prompt also changes `parseCacheKey`, so cached parses retire on their own. Related: no other distinct count exists (owners, ZIP codes, streets). The prompt tells the model to say so rather than guess. -- `workers/tcad-api/src/lib/claude.service.ts`
+
+#### T34: T19's entry says a1af99d is not deployed; it now is
+
+**Priority**: P5 | **Source**: deploy of b2cfb41 (2026-12-19)
+T19's 2026-12-19 updates say "a1af99d (the grouped pass) is still not deployed". The deploys of b2cfb41 and 74b5888 (Worker versions 2bed8143 and 1f6d67cd) were built from `main`, which included a1af99d, a7c10fc and the docs commits after them. So the grouped pass is live. Burst measurements taken after 2026-12-19 01:30 include it. After 1f6d67cd, "properties with zoning CS" returned 503 once and then passed 3 of 3; this is not diagnosed, but probably T19's overload. Correct T19's note when it is next updated or migrated. -- `docs/BACKLOG.md` (T19)
