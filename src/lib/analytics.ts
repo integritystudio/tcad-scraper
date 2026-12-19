@@ -13,10 +13,7 @@ declare global {
 }
 
 export type EventCategory =
-	| "search"
-	| "navigation"
-	| "engagement"
-	| "conversion";
+	"search" | "navigation" | "engagement" | "conversion";
 
 export interface AnalyticsEvent {
 	category: EventCategory;

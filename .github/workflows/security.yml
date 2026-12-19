@@ -7,7 +7,7 @@ on:
     branches: [main, develop]
   schedule:
     # Run security scans daily at 2 AM UTC
-    - cron: '0 2 * * *'
+    - cron: "0 2 * * *"
   workflow_dispatch:
 
 permissions:
@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: ['javascript', 'typescript']
+        language: ["javascript", "typescript"]
 
     steps:
       - name: Checkout code
@@ -44,7 +44,7 @@ jobs:
         uses: github/codeql-action/analyze@v4
         with:
           category: "/language:${{matrix.language}}"
-        continue-on-error: true  # Allow failure when code scanning not enabled
+        continue-on-error: true # Allow failure when code scanning not enabled
 
   # Dependency Vulnerability Scanning
   dependency-scan:
@@ -58,7 +58,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version: "24"
 
       - name: Run npm audit (Root)
         run: |
@@ -90,14 +90,14 @@ jobs:
         uses: dependency-check/Dependency-Check_Action@main
         id: depcheck
         with:
-          project: 'tcad-scraper'
-          path: '.'
-          format: 'HTML'
+          project: "tcad-scraper"
+          path: "."
+          format: "HTML"
           args: >
             --enableRetired
             --enableExperimental
             --failOnCVSS 7
-        continue-on-error: true  # Allow failure for pre-existing vulnerabilities
+        continue-on-error: true # Allow failure for pre-existing vulnerabilities
 
       - name: Upload OWASP results
         uses: actions/upload-artifact@v7
@@ -140,7 +140,7 @@ jobs:
           base: ${{ github.event.repository.default_branch }}
           head: HEAD
           extra_args: --debug --only-verified
-        continue-on-error: true  # Allow failure when BASE and HEAD commits are the same
+        continue-on-error: true # Allow failure when BASE and HEAD commits are the same
 
       - name: TruffleHog OSS (Filesystem Scan)
         if: steps.check-commits.outputs.same == 'true'
@@ -161,7 +161,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version: "24"
 
       - name: Install root dependencies
         run: npm ci

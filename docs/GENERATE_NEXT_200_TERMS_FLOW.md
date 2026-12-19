@@ -8,6 +8,7 @@ all five selection tiers, the yield-ranking pass, and the two output paths
 (dry-run stdout vs. `--enqueue`).
 
 Usage:
+
 ```
 doppler run -- npx tsx scripts/generate-next-200-terms.ts             # dry run
 doppler run -- npx tsx scripts/generate-next-200-terms.ts --enqueue   # + POST
@@ -157,7 +158,7 @@ Each dense root (e.g. a 5-char high-yield term) is expanded by appending
 every letter a-z, so a single root can contribute up to 26 candidates —
 each one still passes through the full `addNewTerm` gate above (most get
 rejected via `isSupersetOfAny` once the base itself is in `searched`... but
-the *expanded* 6-char term is new, so it passes the prefix check against
+the _expanded_ 6-char term is new, so it passes the prefix check against
 the base and is evaluated against everything else in `searched`).
 
 ## Stage 6 — Tier 4: high-yield re-scrape candidates
@@ -291,7 +292,7 @@ the rest of `ENQUEUE_FLOW.md`: Workers API → `scrape_jobs` insert → CF Queue
 
 - **Two-track gating.** `addNewTerm` (Tiers 1/2/3/5) rejects anything already
   searched, blacklisted, blocked, a multi-word overlap, or a prefix overlap.
-  `addRescrape` (Tier 4 only) *deliberately* skips the searched/multi-word/
+  `addRescrape` (Tier 4 only) _deliberately_ skips the searched/multi-word/
   prefix checks, because its entire purpose is re-running terms that were
   already searched once.
 - **Only Tiers 3 and 4 touch the database during selection** — via

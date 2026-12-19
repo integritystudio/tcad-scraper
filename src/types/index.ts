@@ -60,12 +60,7 @@ export interface AnswerStatistics {
  * State type for AnswerBox component
  */
 export type AnswerBoxState =
-	| "idle"
-	| "loading"
-	| "success"
-	| "error"
-	| "no-results"
-	| "partial";
+	"idle" | "loading" | "success" | "error" | "no-results" | "partial";
 
 /**
  * Props for the AnswerBox component

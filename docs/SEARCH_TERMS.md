@@ -11,20 +11,21 @@ Consolidates the former `SEARCH_TERM_STRATEGY.md`, `SEARCH_TERM_ANALYSIS.md`, `S
 
 **508,880 accounts.** Source: TCAD [2025 Annual Report](https://traviscad.org/wp-content/uploads/2025-Annual-Report.pdf), "State Category Breakdown / Grand Totals" (2025 Adjusted Certified Totals, as of Roll #7) — the count column summed across all 34 state categories. The report prints value totals but no count total, so the figure is the sum of the per-category counts below.
 
-**Do not use 488,000.** That number is from TCAD's press release [2025 Market Values On Their Way](https://traviscad.org/news/2025-market-values-on-their-way/) — *"appraisal notices are being mailed to more than 488,000 Travis County property owners"*. It counts **owners mailed a notice**, not accounts on the roll, and undercounts by ~21K.
+**Do not use 488,000.** That number is from TCAD's press release [2025 Market Values On Their Way](https://traviscad.org/news/2025-market-values-on-their-way/) — _"appraisal notices are being mailed to more than 488,000 Travis County property owners"_. It counts **owners mailed a notice**, not accounts on the roll, and undercounts by ~21K.
 
-| State categories | Group | Certified | In D1 (`prop_type`) | 2026-08-08 | Gap |
-|---|---|---:|---|---:|---:|
-| A, B, C1, D1, D2, E, F1, F2, O | Real property | 447,737 | `R` | 433,123 | 14,614 |
-| L1, L2, S, XB, M2 | Personal property | 37,502 | `P` | 39,195 | −1,693 |
-| M1 | Mobile homes | 11,937 | `MH` | 11,922 | 15 |
-| G1, J1–J9 | Utilities & minerals | 350 | `MN` | 5 | 345 |
-| XD, XG, XI, XJ, XL, XO, XR, XU, XV | Exempt (non-XB) | 16,325 | folded into `R` | — | — |
-| | **Total** | **508,880** | | **484,245** | **24,635** |
+| State categories                   | Group                |   Certified | In D1 (`prop_type`) |  2026-08-08 |        Gap |
+| ---------------------------------- | -------------------- | ----------: | ------------------- | ----------: | ---------: |
+| A, B, C1, D1, D2, E, F1, F2, O     | Real property        |     447,737 | `R`                 |     433,123 |     14,614 |
+| L1, L2, S, XB, M2                  | Personal property    |      37,502 | `P`                 |      39,195 |     −1,693 |
+| M1                                 | Mobile homes         |      11,937 | `MH`                |      11,922 |         15 |
+| G1, J1–J9                          | Utilities & minerals |         350 | `MN`                |           5 |        345 |
+| XD, XG, XI, XJ, XL, XO, XR, XU, XV | Exempt (non-XB)      |      16,325 | folded into `R`     |           — |          — |
+|                                    | **Total**            | **508,880** |                     | **484,245** | **24,635** |
 
 **Only the 24,635 total is reliable — per-group gaps are not.** D1 stores TCAD's `prop_type` code (`R`/`P`/`MH`/`MN`), which is not a state category, so the rows above are matched by inspection. Exempt accounts in particular are **not** a missing group: they carry `prop_type = R` and are already being captured (2026-08-08: 912 properties with CHURCH in the owner name, 3,532 CITY OF AUSTIN, 122 ISD). Any per-category gap analysis needs a real category field, which the scraper does not currently store.
 
 What the term waves have established about the remainder:
+
 - **Exempt/religious/government terms are saturated, not untried.** A 2026-08-08 wave found 47 of 78 candidates already searched, with the core ones at or near zero (`chur` 0, `bapt` 0, `epis` 0, `cath` 12, `meth` 4).
 - **Personal property is over the certified count** (39,195 vs 37,502), so BPP-oriented terms are exhausted — a 48-term business-word wave returned 331 total.
 - **Utilities/minerals (350 accounts) are the one clearly under-covered group**, but too small to matter.
@@ -32,24 +33,24 @@ What the term waves have established about the remainder:
 
 ## Key Findings (2026-03-21 analysis, 365,371 properties / 313 terms)
 
-| Metric | Value |
-|--------|-------|
-| Top 15 terms (Tier 1) coverage | 19.6% |
-| Top 50 terms (Tier 1+2) coverage | 45.1% |
-| Top 100 terms coverage | 67.4% |
+| Metric                              | Value |
+| ----------------------------------- | ----- |
+| Top 15 terms (Tier 1) coverage      | 19.6% |
+| Top 50 terms (Tier 1+2) coverage    | 45.1% |
+| Top 100 terms coverage              | 67.4% |
 | Top 200 terms (Tier 1+2+3) coverage | 92.1% |
-| Remaining 113 tail terms | ~8% |
+| Remaining 113 tail terms            | ~8%   |
 
 **Zero overlap among top terms** — each returns a distinct property set (properties store a single `search_term`), so tiers are additive. Terms are density-ranked, highest yield first.
 
 ## Tiers
 
-| Tier | Terms | Coverage | Duration | API Calls | Success Rate |
-|------|-------|----------|----------|-----------|--------------|
-| 1 | 15 | 71,626 (19.6%) | 4-6 hours | 120-150 | 85% |
-| 2 | +35 | +93,268 (45.1% cum.) | 1-2 weeks | 230-300 | 80% |
-| 3 | +150 | +171,473 (92.1% cum.) | 2-4 weeks | 1,800-2,300 | 75% |
-| 4 (tail) | 113 | ~8% | — | 3,000+ total | ~60% |
+| Tier     | Terms | Coverage              | Duration  | API Calls    | Success Rate |
+| -------- | ----- | --------------------- | --------- | ------------ | ------------ |
+| 1        | 15    | 71,626 (19.6%)        | 4-6 hours | 120-150      | 85%          |
+| 2        | +35   | +93,268 (45.1% cum.)  | 1-2 weeks | 230-300      | 80%          |
+| 3        | +150  | +171,473 (92.1% cum.) | 2-4 weeks | 1,800-2,300  | 75%          |
+| 4 (tail) | 113   | ~8%                   | —         | 3,000+ total | ~60%         |
 
 **Tier 1** (baseline / fast validation):
 David (8,660), Robert (6,628), LIVING (5,760), Home (5,318), Fami (4,700), James (4,586), steph (4,342), Paul (4,251), eliza (4,147), Rich (4,024), Mark (3,968), estat (3,935), Christopher (3,803), Martin (3,764), Thomas (3,740)
@@ -65,22 +66,23 @@ holdi, Sand, Maria, Carl, Rock, Daniel, Mary, Wood, marie, Vista, TEXAS, Ridge, 
 
 Ten waves in one session. Read this before proposing a new term family — most of the obvious ones are now measured, not hypothetical.
 
-| Wave | Terms | Saved | Avg/term | Notes |
-|---|---:|---:|---:|---|
-| Mined names + streets | 62 | 1,268 | 20 | incl. 5 April-2026 failures retried after the D1 bugs were fixed |
-| Prefixes + BPP words + streets | 103 | 2,287 | 22 | 4-char prefixes carried it (92/term); BPP words 7/term |
-| 4-char prefixes, vol ≥880 | 79 | 2,901 | 37 | first-name prefixes dominate (kris 202, eric 135) |
-| 4-char prefixes, vol 325–887 | 200 | 3,715 | 19 | |
-| 4-char prefixes, vol 178–349 | 400 | 2,978 | 7.4 | winners shift to specialty vocab (venk, srin, yaup) |
-| 4-char prefixes, vol 50–177 | 1,927 | 2,944 | 1.5 | **floor reached** |
-| Numbered streets `[E\|W ]<1-55> ST` | 165 | 1,163 | 7 | downtown core best (1 ST 87, E 6 ST 62) |
-| Ordinal streets `[N\|S\|E\|W ]1st–55th` | 261 | 43 | 0.2 | near-total bust — see tokenization note below |
-| FM/RM route grid | 72 | 0 | 0 | generic `F M RD` (162) had already subsumed all of them |
-| Exempt/religious/government | 34 | 6 | 0.2 | 47 of 78 candidates were already searched |
+| Wave                                    | Terms | Saved | Avg/term | Notes                                                            |
+| --------------------------------------- | ----: | ----: | -------: | ---------------------------------------------------------------- |
+| Mined names + streets                   |    62 | 1,268 |       20 | incl. 5 April-2026 failures retried after the D1 bugs were fixed |
+| Prefixes + BPP words + streets          |   103 | 2,287 |       22 | 4-char prefixes carried it (92/term); BPP words 7/term           |
+| 4-char prefixes, vol ≥880               |    79 | 2,901 |       37 | first-name prefixes dominate (kris 202, eric 135)                |
+| 4-char prefixes, vol 325–887            |   200 | 3,715 |       19 |                                                                  |
+| 4-char prefixes, vol 178–349            |   400 | 2,978 |      7.4 | winners shift to specialty vocab (venk, srin, yaup)              |
+| 4-char prefixes, vol 50–177             | 1,927 | 2,944 |      1.5 | **floor reached**                                                |
+| Numbered streets `[E\|W ]<1-55> ST`     |   165 | 1,163 |        7 | downtown core best (1 ST 87, E 6 ST 62)                          |
+| Ordinal streets `[N\|S\|E\|W ]1st–55th` |   261 |    43 |      0.2 | near-total bust — see tokenization note below                    |
+| FM/RM route grid                        |    72 |     0 |        0 | generic `F M RD` (162) had already subsumed all of them          |
+| Exempt/religious/government             |    34 |     6 |      0.2 | 47 of 78 candidates were already searched                        |
 
 **The 4-char prefix space is mined out.** Yield decayed 37 → 19 → 7.4 → 1.5 per term as the volume band dropped. ~25,500 unsearched prefixes remain below volume 50, but 16,794 of them appear 1–4 times in 484K records (typos, OCR noise); a full sweep is tens of thousands of jobs for maybe 1–2K properties.
 
 **Address-form findings** (all verified 2026-08-08, details in [CLAUDE.md](../CLAUDE.md#architecture-decisions)):
+
 - TCAD stores numbered streets as `<N> ST`, **not** ordinals — `1 ST` → 2,636 matches vs `South 1st` → 19. Directional variants are subsets of the bare form.
 - Multi-word queries match terms independently, so a generic multi-word term subsumes every specific one. Run specific before generic.
 - Hyphens are part of the token: `mo-pac` 966 matches, `mopa` 46.
@@ -93,7 +95,7 @@ Ten waves in one session. Read this before proposing a new term family — most 
 
 The tier tables above describe how 2025 was actually filled: ~3,354 distinct
 terms, discovered incrementally, most of them re-returning properties an
-earlier term had already saved. Starting a *fresh* year does not have to
+earlier term had already saved. Starting a _fresh_ year does not have to
 repeat that. `scripts/optimize-coverage.ts` treats it as a maximum-coverage
 problem — model TCAD's matcher over the most complete year already in D1, then
 repeatedly pick the term matching the most **not-yet-covered** properties.
@@ -102,12 +104,12 @@ Measured for 2026 on 2026-08-08 (model corpus: 484,251 rows for 2025, 23,246
 candidate 4-char prefixes, 298 rows unreachable by any 4-char term):
 
 | Coverage of the modeled roll | Terms needed |
-|---|---:|
-| 50% | 54 |
-| 75% | 167 |
-| 90% | 444 |
-| 95% | 787 |
-| 96.6% (marginal gain < 25) | 1,022 |
+| ---------------------------- | -----------: |
+| 50%                          |           54 |
+| 75%                          |          167 |
+| 90%                          |          444 |
+| 95%                          |          787 |
+| 96.6% (marginal gain < 25)   |        1,022 |
 
 So roughly a **3.3× reduction in scrapes** for equivalent coverage, and the
 first 54 terms alone reach half the roll.
@@ -115,7 +117,7 @@ first 54 terms alone reach half the roll.
 **Result of the actual run (2026-08-08):** all 1,022 terms enqueued, 1,025 jobs
 completed, **477,745 properties** — 98.7% of what 2025 holds, for 30% of the
 scrapes, and 93.9% of the 508,880 certified target. The plan slightly
-*over*-delivered against its own model (predicted 467,621): the real roll
+_over_-delivered against its own model (predicted 467,621): the real roll
 contains properties the 2025 corpus could not model, so terms matched wider
 than simulated. Prediction tracked reality throughout — the first 20 terms were
 modeled at 30.1% and returned 148,610 properties (29.2% of target).
@@ -130,7 +132,7 @@ Two caveats worth keeping straight:
   moves a few percent year over year, so properties new to the target year are
   invisible to the plan by construction. The tail phases
   (`backfill-novel.ts`, `enqueue-tail-terms.ts --phase 3`) exist to find them,
-  and they mine the *year gap*, which is only meaningful once the target has
+  and they mine the _year gap_, which is only meaningful once the target has
   some data.
 - **Do not gate a fresh year on `search_term_analytics`.** That table has no
   year column, so its zero-yield (`unsuccessful`) set reflects 2025 saturation
@@ -151,13 +153,13 @@ TCAD_YEAR=2026 doppler run -- npx tsx scripts/optimize-coverage.ts --enqueue   #
 Measured on 2026-08-09, same terms both times:
 
 | Enqueue rate | Jobs | Failed with 502 |
-|---|---|---|
-| 0.2s apart | 935 | **508 (54%)** |
-| **2s apart** | 508 | **0** |
+| ------------ | ---- | --------------- |
+| 0.2s apart   | 935  | **508 (54%)**   |
+| **2s apart** | 508  | **0**           |
 
 Nothing changed but the sleep between POSTs. Every one of those 508 terms was viable — they simply never got a token — and re-running them cleanly later recovered 284 properties.
 
-Two things follow. A 502 in `scrape_jobs.error` means *retry the term*, exactly like `TOKEN_EXPIRED`; it says nothing about the term's quality, so do not add it to any exclusion set. And a fast enqueue is a false economy: the 935-job run took minutes to submit and then wasted more than half its jobs, while the paced re-run submitted in ~17 minutes and lost none.
+Two things follow. A 502 in `scrape_jobs.error` means _retry the term_, exactly like `TOKEN_EXPIRED`; it says nothing about the term's quality, so do not add it to any exclusion set. And a fast enqueue is a false economy: the 935-job run took minutes to submit and then wasted more than half its jobs, while the paced re-run submitted in ~17 minutes and lost none.
 
 Enqueue via the Workers API (`scripts/enqueue-terms.ts` was removed in the August 2026 scripts refactor, alongside the broader BullMQ/Express cleanup):
 
@@ -188,12 +190,12 @@ cd workers/tcad-api && npx wrangler tail
 
 ## Metrics & Checkpoints
 
-| Metric | Target | Alert |
-|--------|--------|-------|
-| totalResults | ≥500 (T1), ≥100 (T2+) | <50 |
-| successRate | ≥80% | <50% |
+| Metric              | Target                | Alert          |
+| ------------------- | --------------------- | -------------- |
+| totalResults        | ≥500 (T1), ≥100 (T2+) | <50            |
+| successRate         | ≥80%                  | <50%           |
 | avgResultsPerSearch | ≥500 (T1), ≥100 (T2+) | Low efficiency |
-| totalSearches | 1-3 per term | >5 + declining |
+| totalSearches       | 1-3 per term          | >5 + declining |
 
 Checkpoints: after Tier 1 expect ~71K (proceed if ≥60K); after Tier 1+2 ~165K (≥150K); after Tier 1+2+3 ~336K (consider Tier 4 if ≥330K).
 
@@ -250,26 +252,26 @@ superstring/overlapping term before ranking — not yet implemented.
 ## Term Constraints (TCAD API)
 
 - 4+ characters minimum; 4-6 char terms are the volume sweet spot
-- Works: entity terms (Trust, LLC., Corp), single last names, street addresses, suburb/city names — but see the size ceiling below, which rules out the *largest* city names
+- Works: entity terms (Trust, LLC., Corp), single last names, street addresses, suburb/city names — but see the size ceiling below, which rules out the _largest_ city names
 - Does NOT work: ZIP codes, compound names, numeric-only terms
 - Some terms trigger truncated JSON responses from TCAD (server-side bug) — see [`truncated-response-terms.md`](truncated-response-terms.md)
 
 ### There is an upper size bound: oversized terms 504
 
-A term can be too *big* to search. TCAD's gateway times out and returns **504** before the first page comes back, so the job fails with no partial result.
+A term can be too _big_ to search. TCAD's gateway times out and returns **504** before the first page comes back, so the job fails with no partial result.
 
 `austin` is the worked example. It has failed **every time it has been tried — 3 for 3** (2025-08-07, and twice on 2026-08-08), always `TCAD API returned 504`. It is not flaky and it is not worth retrying: roughly **165,580** rows in the 2025 data carry "austin" in owner name, address, or city, about **3× the largest term that has ever succeeded** (`llc.`, 53,899 matches).
 
 So the working range is bounded on both ends:
 
-| | Bound | Evidence |
-|---|---|---|
-| Lower | < 4 chars rejected | TCAD returns 500 |
+|       | Bound                                    | Evidence                                                       |
+| ----- | ---------------------------------------- | -------------------------------------------------------------- |
+| Lower | < 4 chars rejected                       | TCAD returns 500                                               |
 | Upper | somewhere between ~54k and ~166k matches | `llc.` (53,899) completes; `austin` (~165,580) 504s every time |
 
 The ceiling has not been measured precisely — no term between those two figures has been attempted. Treat ~50k matches as the largest safe target.
 
-**The trap: an oversized term looks *low*-value in analytics, not high.** `search_term_analytics.max_results` is only written on a *successful* search, so a term that has never completed sits at `max_results = 0` — indistinguishable at a glance from a term that genuinely matches nothing. `AUSTIN` shows `0`, and ranking candidates by `max_results` therefore buries it rather than flagging it as oversized. Before dismissing a zero, check `scrape_jobs` for that term: a row with `status='failed'` and a 504 means too big, not empty.
+**The trap: an oversized term looks _low_-value in analytics, not high.** `search_term_analytics.max_results` is only written on a _successful_ search, so a term that has never completed sits at `max_results = 0` — indistinguishable at a glance from a term that genuinely matches nothing. `AUSTIN` shows `0`, and ranking candidates by `max_results` therefore buries it rather than flagging it as oversized. Before dismissing a zero, check `scrape_jobs` for that term: a row with `status='failed'` and a 504 means too big, not empty.
 
 **Recovering an oversized term:** decompose it, do not retry it. `austin` is a city/address token, so street-level fragments reach the same rows — the `[E|W ]<1-55> ST` grid completed all 165 jobs for 1,163 properties. `optimize-coverage.ts` performs this decomposition automatically and is the preferred route.
 
@@ -277,34 +279,34 @@ The ceiling has not been measured precisely — no term between those two figure
 
 Splitting a term into `<term> a` … `<term> z` pays **only when the parent timed out**. If the parent completed, its rows are already in D1 and every split returns them as updates, not inserts. Measured over 787 jobs on 2026-08-09:
 
-| Parent status | Jobs | New properties |
-|---|---|---|
-| **504'd** (`llc.`, `austin`) | 651 | **1,683** |
-| **Completed** (`trust`, `blvd`, `austin m`) | 136 | **0** |
+| Parent status                               | Jobs | New properties |
+| ------------------------------------------- | ---- | -------------- |
+| **504'd** (`llc.`, `austin`)                | 651  | **1,683**      |
+| **Completed** (`trust`, `blvd`, `austin m`) | 136  | **0**          |
 
 Not one property came from splitting a parent that had completed — 136 jobs against 129,000+ matches, all already held. The test is free: check `scrape_jobs.status` for the parent before spending 26 jobs on its letters.
 
 Depth decays fast, so stop early:
 
-| Level | Jobs | Properties | Per job |
-|---|---|---|---|
-| 1st — `austin a` | 131 | 1,197 | 9.1 |
-| 2nd — `austin aa` | 442 | 483 | 1.1 |
-| 3rd — `austin aua` | 78 | 3 | 0.04 |
+| Level              | Jobs | Properties | Per job |
+| ------------------ | ---- | ---------- | ------- |
+| 1st — `austin a`   | 131  | 1,197      | 9.1     |
+| 2nd — `austin aa`  | 442  | 483        | 1.1     |
+| 3rd — `austin aua` | 78   | 3          | 0.04    |
 
 **Some terms cannot be decomposed at all.** `austin tx` resisted every attempt: appending a letter (`austin txa`) hits near-empty trigrams, and adding a third token (`austin tx a`) does not shrink the result set either — **26 of 26 jobs 504'd** both ways. "TX" is universal in this dataset, so there is no partition to find. When a token appears in essentially every row, splitting on it cannot help; abandon the term rather than going deeper.
 
-Token order also matters, and not uniformly. `trust a` returned 4,160 matches against `a trust`'s 749, so the two orders are *not* the same query — despite multi-word terms matching non-adjacently (see the `F M RD` note above, which is about adjacency, not order). But `llc &` (50,924) and `& llc` (50,926) came back near-identical. Try both orders on a term that matters; do not assume either way.
+Token order also matters, and not uniformly. `trust a` returned 4,160 matches against `a trust`'s 749, so the two orders are _not_ the same query — despite multi-word terms matching non-adjacently (see the `F M RD` note above, which is about adjacency, not order). But `llc &` (50,924) and `& llc` (50,926) came back near-identical. Try both orders on a term that matters; do not assume either way.
 
 ### `&` searches tokens below the 4-character minimum
 
 The API rejects search terms under 4 characters, but `&` is discarded as a token — so pairing it with a short word reaches vocabulary that is otherwise unsearchable:
 
-| Term | Effectively searches | TCAD matches |
-|---|---|---|
-| `jr &` | `jr` | 9,462 (2025) / 9,344 (2026) |
-| `iv &` | `iv` | 763 / 1,305 |
-| `llc &` | `llc` | 50,924 |
+| Term    | Effectively searches | TCAD matches                |
+| ------- | -------------------- | --------------------------- |
+| `jr &`  | `jr`                 | 9,462 (2025) / 9,344 (2026) |
+| `iv &`  | `iv`                 | 763 / 1,305                 |
+| `llc &` | `llc`                | 50,924                      |
 
 `jr &` yielded 11 new properties across both years, `iv &` one. Small, but generational suffixes are unreachable any other way.
 

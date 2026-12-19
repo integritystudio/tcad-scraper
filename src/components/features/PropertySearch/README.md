@@ -120,6 +120,7 @@ src/components/features/PropertySearch/
 ### Before vs After
 
 #### Before (Static Display)
+
 ```
 ┌────────────────────────────────────┐
 │ John Smith          [RESIDENTIAL]  │
@@ -133,6 +134,7 @@ src/components/features/PropertySearch/
 ```
 
 #### After (Progressive Disclosure)
+
 ```
 COLLAPSED (Default):
 ┌────────────────────────────────────┐
@@ -173,10 +175,10 @@ EXPANDED (On Click):
 const [isExpanded, setIsExpanded] = useState(defaultExpanded);
 
 const handleToggleExpand = () => {
-  if (!isExpanded) {
-    logPropertyView(property.property_id, property.property_address);
-  }
-  setIsExpanded(!isExpanded);
+	if (!isExpanded) {
+		logPropertyView(property.property_id, property.property_address);
+	}
+	setIsExpanded(!isExpanded);
 };
 ```
 
@@ -195,21 +197,22 @@ if (!isExpanded) return null;
 #### Animation
 
 CSS transition applied via CSS modules:
+
 ```css
 /* PropertyDetails.module.css */
 .container {
-  animation: fadeIn 0.3s ease;
+	animation: fadeIn 0.3s ease;
 }
 
 @keyframes fadeIn {
-  from {
-    opacity: 0;
-    transform: translateY(-10px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+	from {
+		opacity: 0;
+		transform: translateY(-10px);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0);
+	}
 }
 ```
 
@@ -222,24 +225,27 @@ CSS transition applied via CSS modules:
 **Purpose:** Toggle button for expanding/collapsing PropertyDetails
 
 **Props:**
+
 ```typescript
 interface ExpandButtonProps {
-  isExpanded: boolean;
-  onToggle: () => void;
-  label?: string;
-  iconOnly?: boolean;
-  size?: 'sm' | 'md' | 'lg';
-  className?: string;
+	isExpanded: boolean;
+	onToggle: () => void;
+	label?: string;
+	iconOnly?: boolean;
+	size?: "sm" | "md" | "lg";
+	className?: string;
 }
 ```
 
 **Features:**
+
 - Animated chevron rotation (180° on expand)
 - Customizable size variants
 - Optional label display
 - ARIA attributes for accessibility
 
 **Usage:**
+
 ```typescript
 <ExpandButton
   isExpanded={isExpanded}
@@ -255,21 +261,24 @@ interface ExpandButtonProps {
 **Purpose:** Main container orchestrating all detail sections
 
 **Props:**
+
 ```typescript
 interface PropertyDetailsProps {
-  property: Property;
-  isExpanded: boolean;
-  sections?: ('financial' | 'identifiers' | 'description' | 'metadata')[];
+	property: Property;
+	isExpanded: boolean;
+	sections?: ("financial" | "identifiers" | "description" | "metadata")[];
 }
 ```
 
 **Features:**
+
 - Configurable section display
 - Graceful null handling
 - Fade-in animation
 - Responsive gap spacing
 
 **Default Sections:**
+
 1. Financial (appraised vs assessed values)
 2. Identifiers (property ID, geo ID)
 3. Description (if available)
@@ -282,14 +291,16 @@ interface PropertyDetailsProps {
 **Purpose:** Display and compare appraised vs assessed values
 
 **Props:**
+
 ```typescript
 interface FinancialSectionProps {
-  appraisedValue: number;
-  assessedValue: number | null;
+	appraisedValue: number;
+	assessedValue: number | null;
 }
 ```
 
 **Features:**
+
 - Automatic difference calculation
 - Percentage difference display
 - Color-coded indicators:
@@ -299,6 +310,7 @@ interface FinancialSectionProps {
 - Currency formatting via `useFormatting()` hook
 
 **Value Calculation:**
+
 ```typescript
 const difference = assessedValue - appraisedValue;
 const percentageDiff = (difference / appraisedValue) * 100;
@@ -311,12 +323,14 @@ const percentageDiff = (difference / appraisedValue) * 100;
 **Purpose:** Visual display of financial value comparison
 
 **Features:**
+
 - Side-by-side value display
 - Difference row with colored indicator
 - Percentage calculation
 - Graceful handling of null assessedValue
 
 **Visual Indicators:**
+
 - Positive difference (green): Better for appreciation
 - Negative difference (red): Tax assessment lower than market
 - Null (gray): Missing data
@@ -328,14 +342,16 @@ const percentageDiff = (difference / appraisedValue) * 100;
 **Purpose:** Display property and geographic identifiers
 
 **Props:**
+
 ```typescript
 interface IdentifiersSectionProps {
-  propertyId: string;
-  geoId: string | null;
+	propertyId: string;
+	geoId: string | null;
 }
 ```
 
 **Features:**
+
 - Monospace font for IDs (SF Mono, Monaco)
 - Fallback text for null geo_id
 - Future: Copy-to-clipboard buttons
@@ -347,24 +363,26 @@ interface IdentifiersSectionProps {
 **Purpose:** Display property description with truncation
 
 **Props:**
+
 ```typescript
 interface DescriptionSectionProps {
-  description: string | null;
+	description: string | null;
 }
 ```
 
 **Features:**
+
 - Automatic truncation at 150 characters
 - "Show more"/"Show less" toggle
 - Smooth height animation
 - Null state handling
 
 **Truncation Logic:**
+
 ```typescript
 const needsTruncation = text.length > maxLength;
-const displayText = needsTruncation && !isExpanded
-  ? `${text.slice(0, maxLength)}...`
-  : text;
+const displayText =
+	needsTruncation && !isExpanded ? `${text.slice(0, maxLength)}...` : text;
 ```
 
 ---
@@ -374,21 +392,24 @@ const displayText = needsTruncation && !isExpanded
 **Purpose:** Display data timestamps and freshness
 
 **Props:**
+
 ```typescript
 interface MetadataSectionProps {
-  scrapedAt: string;
-  updatedAt: string;
-  createdAt: string;
+	scrapedAt: string;
+	updatedAt: string;
+	createdAt: string;
 }
 ```
 
 **Features:**
+
 - Relative time display ("2 days ago")
 - Absolute timestamps
 - Freshness indicator badge
 - Color-coded data age
 
 **Freshness Thresholds:**
+
 - 🟢 **Fresh** (0-7 days): Green badge
 - 🟡 **Aging** (7-30 days): Yellow badge
 - 🔴 **Stale** (30+ days): Red badge
@@ -400,18 +421,20 @@ interface MetadataSectionProps {
 **Purpose:** Visual indicator of data age/quality
 
 **Props:**
+
 ```typescript
 interface FreshnessIndicatorProps {
-  timestamp: string;
-  thresholds?: {
-    fresh: number;  // Default: 7 days
-    aging: number;  // Default: 30 days
-  };
-  variant?: 'dot' | 'badge';
+	timestamp: string;
+	thresholds?: {
+		fresh: number; // Default: 7 days
+		aging: number; // Default: 30 days
+	};
+	variant?: "dot" | "badge";
 }
 ```
 
 **Calculation:**
+
 ```typescript
 const diffDays = Math.floor((now - date) / (1000 * 60 * 60 * 24));
 if (diffDays <= 7) return 'fresh';
@@ -515,13 +538,13 @@ All interactive elements support keyboard navigation:
 
 All text meets WCAG AA standards:
 
-| Element | Foreground | Background | Ratio |
-|---------|------------|------------|-------|
-| Body text | #374151 | #ffffff | 10.9:1 ✓ |
-| Labels | #6b7280 | #ffffff | 7.0:1 ✓ |
-| Green indicator | #10b981 | #ffffff | 4.52:1 ✓ |
-| Red indicator | #ef4444 | #ffffff | 4.51:1 ✓ |
-| Amber indicator | #d97706 | #ffffff | 3.56:1 ✓ |
+| Element         | Foreground | Background | Ratio    |
+| --------------- | ---------- | ---------- | -------- |
+| Body text       | #374151    | #ffffff    | 10.9:1 ✓ |
+| Labels          | #6b7280    | #ffffff    | 7.0:1 ✓  |
+| Green indicator | #10b981    | #ffffff    | 4.52:1 ✓ |
+| Red indicator   | #ef4444    | #ffffff    | 4.51:1 ✓ |
+| Amber indicator | #d97706    | #ffffff    | 3.56:1 ✓ |
 
 ---
 
@@ -532,21 +555,21 @@ All text meets WCAG AA standards:
 ```css
 /* Mobile */
 @media (max-width: 640px) {
-  /* Single column layout */
-  /* Larger touch targets (44px min) */
-  /* Abbreviated labels */
+	/* Single column layout */
+	/* Larger touch targets (44px min) */
+	/* Abbreviated labels */
 }
 
 /* Tablet */
 @media (min-width: 640px) and (max-width: 1024px) {
-  /* Two-column section layout */
-  /* Standard touch targets */
+	/* Two-column section layout */
+	/* Standard touch targets */
 }
 
 /* Desktop */
 @media (min-width: 1024px) {
-  /* Full layout with hover states */
-  /* Smaller interactive elements */
+	/* Full layout with hover states */
+	/* Smaller interactive elements */
 }
 ```
 
@@ -697,11 +720,11 @@ const DEFAULT_SECTIONS = [
 
 ```typescript
 type DetailSection =
-  | 'financial'
-  | 'identifiers'
-  | 'location'     // Added
-  | 'description'
-  | 'metadata';
+	| "financial"
+	| "identifiers"
+	| "location" // Added
+	| "description"
+	| "metadata";
 ```
 
 ### Customizing Freshness Thresholds
@@ -729,8 +752,8 @@ type DetailSection =
 ```css
 /* Custom.css */
 .custom-expand-button {
-  background: linear-gradient(to right, #3b82f6, #8b5cf6);
-  color: white;
+	background: linear-gradient(to right, #3b82f6, #8b5cf6);
+	color: white;
 }
 ```
 
@@ -764,15 +787,15 @@ const FinancialSection = lazy(() =>
 #### Memoization
 
 ```typescript
-import { memo, useMemo } from 'react';
+import { memo, useMemo } from "react";
 
 export const FinancialSection = memo(({ appraisedValue, assessedValue }) => {
-  const difference = useMemo(() =>
-    assessedValue ? appraisedValue - assessedValue : null,
-    [appraisedValue, assessedValue]
-  );
+	const difference = useMemo(
+		() => (assessedValue ? appraisedValue - assessedValue : null),
+		[appraisedValue, assessedValue],
+	);
 
-  // ...
+	// ...
 });
 ```
 
@@ -835,11 +858,11 @@ See the test file for the full suite (collapsed state, expanded sections, analyt
 Automated WCAG 2.1 A/AA checks run in E2E via `@axe-core/playwright` (`e2e/accessibility.spec.ts`):
 
 ```typescript
-import AxeBuilder from '@axe-core/playwright';
+import AxeBuilder from "@axe-core/playwright";
 
 const results = await new AxeBuilder({ page })
-  .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
-  .analyze();
+	.withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+	.analyze();
 
 expect(results.violations).toEqual([]);
 ```
@@ -870,6 +893,7 @@ npx playwright test e2e/visual.spec.ts --update-snapshots
 ### November 8, 2025 - Initial Implementation
 
 **Added:**
+
 - ExpandButton component with size variants
 - PropertyDetails container with section orchestration
 - FinancialSection with value comparison and difference calculation
@@ -883,10 +907,12 @@ npx playwright test e2e/visual.spec.ts --update-snapshots
 - Responsive breakpoints (640px, 1024px)
 
 **Modified:**
+
 - PropertyCard.tsx - Added expansion state and integration
 - PropertyCard.module.css - Added responsive styles
 
 **Documentation:**
+
 - Created this README
 
 ---

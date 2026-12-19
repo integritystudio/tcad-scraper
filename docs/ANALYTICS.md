@@ -3,6 +3,7 @@
 **Last Updated:** 2026-08-06
 **Status:** ✅ Production Ready
 **Tracking IDs:**
+
 - Google Analytics 4: `G-J7TL7PQH7S`
 - Google Tag Manager: `GTM-NR4GGH5K`
 - Meta Pixel: `25629020546684786`
@@ -42,17 +43,17 @@ The TCAD Scraper application implements comprehensive analytics tracking using G
 
 ### Implementation Status
 
-| Component | Status | Events Tracked |
-|-----------|--------|----------------|
-| Analytics Library | ✅ Complete | All 7 event types |
-| React Hook | ✅ Complete | Memoized callbacks |
-| Tracking Scripts | ✅ Complete | GA4 + Meta Pixel |
-| Mixpanel Wrapper | ✅ Complete | Page View, Search, Error |
-| PropertySearchContainer | ✅ Complete | search, search_results, error |
-| PropertyCard | ✅ Complete | property_view (on expand) |
-| Example query tracking | ⚠️ Not wired | `trackExampleQueryClick` exists in library/hook; no component emits it |
-| App (Root) | ✅ Complete | page_view |
-| ErrorBoundary | ✅ Complete | error |
+| Component               | Status       | Events Tracked                                                         |
+| ----------------------- | ------------ | ---------------------------------------------------------------------- |
+| Analytics Library       | ✅ Complete  | All 7 event types                                                      |
+| React Hook              | ✅ Complete  | Memoized callbacks                                                     |
+| Tracking Scripts        | ✅ Complete  | GA4 + Meta Pixel                                                       |
+| Mixpanel Wrapper        | ✅ Complete  | Page View, Search, Error                                               |
+| PropertySearchContainer | ✅ Complete  | search, search_results, error                                          |
+| PropertyCard            | ✅ Complete  | property_view (on expand)                                              |
+| Example query tracking  | ⚠️ Not wired | `trackExampleQueryClick` exists in library/hook; no component emits it |
+| App (Root)              | ✅ Complete  | page_view                                                              |
+| ErrorBoundary           | ✅ Complete  | error                                                                  |
 
 ---
 
@@ -100,16 +101,12 @@ tcad-scraper/
 
 ```json
 {
-  "runtime": [
-    "Google Analytics 4 gtag.js",
-    "Meta Pixel fbevents.js",
-    "Mixpanel mixpanel-browser"
-  ],
-  "development": [
-    "TypeScript",
-    "React 19",
-    "Vite"
-  ]
+	"runtime": [
+		"Google Analytics 4 gtag.js",
+		"Meta Pixel fbevents.js",
+		"Mixpanel mixpanel-browser"
+	],
+	"development": ["TypeScript", "React 19", "Vite"]
 }
 ```
 
@@ -119,15 +116,15 @@ tcad-scraper/
 
 ### Event Summary
 
-| Event Name | Trigger | Frequency | Parameters |
-|------------|---------|-----------|------------|
-| `page_view` | App mount | Once per session | `page_title`, `page_location` |
-| `search` | User submits search | Per search | `search_term` |
-| `search_results` | Results returned | Per search | `result_count`, `has_explanation`, `search_term` |
-| `property_view` | Property card rendered | Per property | `property_id`, `account_number` |
-| `example_query_click` | Example query clicked | Per click | `query_text` |
-| `error` | React error occurs | Per error | `error_message`, `component_stack`, `error_severity` |
-| `engagement` | Custom interactions | Variable | Custom parameters |
+| Event Name            | Trigger                | Frequency        | Parameters                                           |
+| --------------------- | ---------------------- | ---------------- | ---------------------------------------------------- |
+| `page_view`           | App mount              | Once per session | `page_title`, `page_location`                        |
+| `search`              | User submits search    | Per search       | `search_term`                                        |
+| `search_results`      | Results returned       | Per search       | `result_count`, `has_explanation`, `search_term`     |
+| `property_view`       | Property card rendered | Per property     | `property_id`, `account_number`                      |
+| `example_query_click` | Example query clicked  | Per click        | `query_text`                                         |
+| `error`               | React error occurs     | Per error        | `error_message`, `component_stack`, `error_severity` |
+| `engagement`          | Custom interactions    | Variable         | Custom parameters                                    |
 
 ### Event Details
 
@@ -140,11 +137,12 @@ tcad-scraper/
 ```typescript
 // Automatically tracked on app mount
 useEffect(() => {
-  logPageView();
+	logPageView();
 }, [logPageView]);
 ```
 
 **GA4 Parameters:**
+
 - `page_title`: "TCAD Property Analytics"
 - `page_location`: Current URL
 - `page_path`: URL path
@@ -157,12 +155,13 @@ useEffect(() => {
 
 ```typescript
 const handleSearch = async () => {
-  logSearch(query); // Track search initiation
-  // ... search logic
+	logSearch(query); // Track search initiation
+	// ... search logic
 };
 ```
 
 **GA4 Parameters:**
+
 - `search_term`: The user's search query
 
 **Meta Pixel:** Tracked as custom event `Search`
@@ -175,14 +174,11 @@ const handleSearch = async () => {
 
 ```typescript
 const result = await searchProperties(query);
-logSearchResults(
-  query,
-  result.count,
-  !!result.explanation
-);
+logSearchResults(query, result.count, !!result.explanation);
 ```
 
 **GA4 Parameters:**
+
 - `search_term`: Original search query
 - `result_count`: Number of properties returned
 - `has_explanation`: Whether AI explanation was generated
@@ -197,13 +193,14 @@ logSearchResults(
 
 ```typescript
 useEffect(() => {
-  if (property.prop_id && property.account_num) {
-    logPropertyView(property.prop_id, property.account_num);
-  }
+	if (property.prop_id && property.account_num) {
+		logPropertyView(property.prop_id, property.account_num);
+	}
 }, [property.prop_id, property.account_num, logPropertyView]);
 ```
 
 **GA4 Parameters:**
+
 - `property_id`: TCAD property ID
 - `account_number`: TCAD account number
 
@@ -217,12 +214,13 @@ useEffect(() => {
 
 ```typescript
 const handleExampleClick = (query: string) => {
-  logExampleQueryClick(query);
-  onQuerySelect(query);
+	logExampleQueryClick(query);
+	onQuerySelect(query);
 };
 ```
 
 **GA4 Parameters:**
+
 - `query_text`: The example query that was clicked
 
 **Business Value:** Optimize example queries based on usage
@@ -244,6 +242,7 @@ componentDidCatch(error: Error, errorInfo: ErrorInfo) {
 ```
 
 **GA4 Parameters:**
+
 - `error_message`: Error message text
 - `component_stack`: React component stack trace
 - `error_severity`: 'low' | 'medium' | 'high'
@@ -259,8 +258,8 @@ componentDidCatch(error: Error, errorInfo: ErrorInfo) {
 ```typescript
 // Example usage (not currently implemented)
 logEngagement({
-  interaction_type: 'share_property',
-  property_id: '12345'
+	interaction_type: "share_property",
+	property_id: "12345",
 });
 ```
 
@@ -273,6 +272,7 @@ logEngagement({
 The core analytics library provides type-safe, environment-aware tracking functions.
 
 **Key Features:**
+
 - Environment detection (development vs production)
 - Console logging in development mode
 - Type-safe event parameters
@@ -316,12 +316,12 @@ export const trackEngagement = (
 const isDevelopment = import.meta.env.DEV;
 
 if (isDevelopment) {
-  console.log(`[Analytics Event: ${eventName}]`, parameters);
+	console.log(`[Analytics Event: ${eventName}]`, parameters);
 }
 
 // Only send to analytics in production or if gtag is available
-if (typeof window.gtag === 'function') {
-  window.gtag('event', eventName, parameters);
+if (typeof window.gtag === "function") {
+	window.gtag("event", eventName, parameters);
 }
 ```
 
@@ -353,7 +353,7 @@ All callbacks are memoized with `useCallback` to prevent unnecessary re-renders:
 
 ```typescript
 const logSearch = useCallback((searchTerm: string) => {
-  trackSearch(searchTerm);
+	trackSearch(searchTerm);
 }, []);
 ```
 
@@ -377,6 +377,7 @@ Both tracking scripts are loaded in the `<head>` section for early initializatio
 ```
 
 **Why `send_page_view: false`?**
+
 - Prevents automatic page view tracking
 - Allows manual tracking in React app lifecycle
 - Provides control over when page_view fires
@@ -425,6 +426,7 @@ Both tracking scripts are loaded in the `<head>` section for early initializatio
 **Purpose:** Analyze search behavior and success rates
 
 **Steps:**
+
 1. Navigate to **Explore** → **Create new exploration**
 2. **Template:** Free form
 3. **Dimensions:**
@@ -440,6 +442,7 @@ Both tracking scripts are loaded in the `<head>` section for early initializatio
    - Event name = `search` OR `search_results`
 
 **Insights:**
+
 - Which search terms are most popular
 - Success rate (searches with results > 0)
 - Average results per search
@@ -450,6 +453,7 @@ Both tracking scripts are loaded in the `<head>` section for early initializatio
 **Purpose:** Identify most viewed properties
 
 **Steps:**
+
 1. Navigate to **Explore** → **Create new exploration**
 2. **Template:** Free form
 3. **Dimensions:**
@@ -462,6 +466,7 @@ Both tracking scripts are loaded in the `<head>` section for early initializatio
    - Event name = `property_view`
 
 **Insights:**
+
 - Most popular properties
 - Property view frequency
 - User engagement patterns
@@ -471,6 +476,7 @@ Both tracking scripts are loaded in the `<head>` section for early initializatio
 **Purpose:** Track user flow from search to property view
 
 **Steps:**
+
 1. Navigate to **Explore** → **Funnel exploration**
 2. **Steps:**
    - Step 1: page_view
@@ -480,6 +486,7 @@ Both tracking scripts are loaded in the `<head>` section for early initializatio
 3. **Breakdown:** By date, device, location
 
 **Insights:**
+
 - Drop-off rates at each step
 - Conversion from search to property view
 - User engagement funnel
@@ -489,6 +496,7 @@ Both tracking scripts are loaded in the `<head>` section for early initializatio
 **Purpose:** Track application errors and stability
 
 **Steps:**
+
 1. Navigate to **Explore** → **Create new exploration**
 2. **Dimensions:**
    - error_message
@@ -501,6 +509,7 @@ Both tracking scripts are loaded in the `<head>` section for early initializatio
    - Event name = `error`
 
 **Insights:**
+
 - Most common errors
 - Error frequency trends
 - Impact on user sessions
@@ -511,6 +520,7 @@ Both tracking scripts are loaded in the `<head>` section for early initializatio
 
 **Definition:** User performs search with results
 **Configuration:**
+
 1. **Admin** → **Events** → **Mark as conversion**
 2. Event: `search_results`
 3. Condition: `result_count > 0`
@@ -519,6 +529,7 @@ Both tracking scripts are loaded in the `<head>` section for early initializatio
 
 **Definition:** User views at least one property
 **Configuration:**
+
 1. **Admin** → **Events** → **Mark as conversion**
 2. Event: `property_view`
 
@@ -526,6 +537,7 @@ Both tracking scripts are loaded in the `<head>` section for early initializatio
 
 **Definition:** User engages with example queries
 **Configuration:**
+
 1. **Admin** → **Events** → **Mark as conversion**
 2. Event: `example_query_click`
 
@@ -535,6 +547,7 @@ Both tracking scripts are loaded in the `<head>` section for early initializatio
 
 **Trigger:** Error events increase by 50% over 7-day average
 **Setup:**
+
 1. **Admin** → **Custom Alerts** → **New Alert**
 2. Alert condition: Event `error` count > 150% of baseline
 3. Period: Daily
@@ -544,6 +557,7 @@ Both tracking scripts are loaded in the `<head>` section for early initializatio
 
 **Trigger:** Searches with 0 results exceed 30%
 **Setup:**
+
 1. Create custom metric: `zero_result_rate`
 2. Formula: `search_results (result_count=0) / search`
 3. Alert when > 0.30
@@ -551,14 +565,14 @@ Both tracking scripts are loaded in the `<head>` section for early initializatio
 
 ### Key Metrics to Monitor
 
-| Metric | Location | Interpretation |
-|--------|----------|----------------|
-| Active Users | Real-time → Overview | Current site traffic |
-| Total Searches | Events → search | Search volume |
-| Avg Results per Search | Custom → search_results.result_count | Search quality |
-| Property Views per Session | Engagement → property_view / sessions | User engagement |
-| Error Rate | Events → error / page_view | Application stability |
-| Example Click Rate | example_query_click / page_view | Feature adoption |
+| Metric                     | Location                              | Interpretation        |
+| -------------------------- | ------------------------------------- | --------------------- |
+| Active Users               | Real-time → Overview                  | Current site traffic  |
+| Total Searches             | Events → search                       | Search volume         |
+| Avg Results per Search     | Custom → search_results.result_count  | Search quality        |
+| Property Views per Session | Engagement → property_view / sessions | User engagement       |
+| Error Rate                 | Events → error / page_view            | Application stability |
+| Example Click Rate         | example_query_click / page_view       | Feature adoption      |
 
 ---
 
@@ -574,11 +588,11 @@ Both tracking scripts are loaded in the `<head>` section for early initializatio
 
 Meta Pixel automatically receives these events from the analytics library:
 
-| Standard Event | Custom Event Mapping | Purpose |
-|----------------|---------------------|---------|
-| PageView | Automatic | Track page loads |
-| Search | `search` | Track property searches |
-| ViewContent | `property_view` | Track property views |
+| Standard Event | Custom Event Mapping | Purpose                 |
+| -------------- | -------------------- | ----------------------- |
+| PageView       | Automatic            | Track page loads        |
+| Search         | `search`             | Track property searches |
+| ViewContent    | `property_view`      | Track property views    |
 
 ### Custom Conversions
 
@@ -586,6 +600,7 @@ Meta Pixel automatically receives these events from the analytics library:
 
 **Purpose:** Track searches that return results
 **Setup:**
+
 1. **Events Manager** → **Custom Conversions** → **Create Custom Conversion**
 2. Name: "Successful Property Search"
 3. Event: `search_results`
@@ -596,6 +611,7 @@ Meta Pixel automatically receives these events from the analytics library:
 
 **Purpose:** Track users who view multiple properties
 **Setup:**
+
 1. Name: "High Engagement"
 2. Event: `property_view`
 3. Condition: Event count > 5 per session
@@ -606,12 +622,14 @@ Meta Pixel automatically receives these events from the analytics library:
 **Browser Extension:** https://chrome.google.com/webstore (search "Meta Pixel Helper")
 
 **Benefits:**
+
 - Real-time event verification
 - Pixel status monitoring
 - Event parameter inspection
 - Troubleshooting assistance
 
 **Usage:**
+
 1. Install extension
 2. Navigate to http://localhost:4174/ (preview) or production URL
 3. Click extension icon
@@ -634,6 +652,7 @@ Analytics automatically detects development environment and enables console logg
 ```
 
 **Benefits:**
+
 - Verify events fire correctly
 - Inspect event parameters
 - Debug tracking issues
@@ -653,6 +672,7 @@ npm run dev
 ```
 
 **Checklist:**
+
 - [ ] Page load triggers `page_view`
 - [ ] Search triggers `search` and `search_results`
 - [ ] Viewing properties triggers `property_view`
@@ -673,6 +693,7 @@ npm run preview
 ```
 
 **Checklist:**
+
 - [ ] No console logs (production mode)
 - [ ] Requests to `google-analytics.com/g/collect`
 - [ ] Requests to `facebook.com/tr`
@@ -691,6 +712,7 @@ npm run preview
 ```
 
 **Expected Events:**
+
 - page_view (on load)
 - search (on search submit)
 - search_results (after API response)
@@ -740,6 +762,7 @@ test('tracks search on submit', () => {
 **Symptom:** No events in Real-Time dashboard
 
 **Checklist:**
+
 1. ✅ Verify tracking ID: `G-J7TL7PQH7S`
 2. ✅ Check Network tab for requests to `google-analytics.com`
 3. ✅ Ensure requests return 200 OK (not 400/500)
@@ -750,18 +773,19 @@ test('tracks search on submit', () => {
 
 **Common Issues:**
 
-| Issue | Solution |
-|-------|----------|
-| Ad blocker blocking gtag.js | Disable or whitelist domain |
-| CORS errors | Verify script loaded from correct domain |
-| gtag is not a function | Check script loaded before app |
-| Wrong measurement ID | Verify `G-J7TL7PQH7S` in config |
+| Issue                       | Solution                                 |
+| --------------------------- | ---------------------------------------- |
+| Ad blocker blocking gtag.js | Disable or whitelist domain              |
+| CORS errors                 | Verify script loaded from correct domain |
+| gtag is not a function      | Check script loaded before app           |
+| Wrong measurement ID        | Verify `G-J7TL7PQH7S` in config          |
 
 ### Events Not Appearing in Meta Pixel
 
 **Symptom:** No events in Test Events tool
 
 **Checklist:**
+
 1. ✅ Verify pixel ID: `25629020546684786`
 2. ✅ Check Network tab for requests to `facebook.com/tr`
 3. ✅ Disable privacy tools (e.g., Facebook Container)
@@ -771,12 +795,12 @@ test('tracks search on submit', () => {
 
 **Common Issues:**
 
-| Issue | Solution |
-|-------|----------|
-| iOS 14.5+ tracking prevention | Use Aggregated Event Measurement |
-| Firefox tracking protection | Disable Enhanced Tracking Protection |
-| fbq is not defined | Verify pixel script loaded |
-| Events delayed | Allow 5-10 minutes for processing |
+| Issue                         | Solution                             |
+| ----------------------------- | ------------------------------------ |
+| iOS 14.5+ tracking prevention | Use Aggregated Event Measurement     |
+| Firefox tracking protection   | Disable Enhanced Tracking Protection |
+| fbq is not defined            | Verify pixel script loaded           |
+| Events delayed                | Allow 5-10 minutes for processing    |
 
 ### Console Logs in Production
 
@@ -788,7 +812,7 @@ test('tracks search on submit', () => {
 
 ```typescript
 // Verify environment detection
-console.log('Environment:', import.meta.env.DEV ? 'development' : 'production');
+console.log("Environment:", import.meta.env.DEV ? "development" : "production");
 
 // Should output: "Environment: production" in production builds
 ```
@@ -804,6 +828,7 @@ npm run build  # Should automatically set production mode
 **Symptom:** Each event fires twice
 
 **Common Causes:**
+
 1. React StrictMode (expected in development)
 2. Component mounting twice
 3. Multiple useEffect calls
@@ -815,10 +840,10 @@ npm run build  # Should automatically set production mode
 const hasTracked = useRef(false);
 
 useEffect(() => {
-  if (!hasTracked.current) {
-    logPageView();
-    hasTracked.current = true;
-  }
+	if (!hasTracked.current) {
+		logPageView();
+		hasTracked.current = true;
+	}
 }, [logPageView]);
 ```
 
@@ -830,7 +855,7 @@ useEffect(() => {
 
 ```typescript
 // Add logging before tracking
-console.log('Tracking search with:', searchTerm);
+console.log("Tracking search with:", searchTerm);
 logSearch(searchTerm);
 
 // Verify in Network tab:
@@ -838,6 +863,7 @@ logSearch(searchTerm);
 ```
 
 **Common Issues:**
+
 - Undefined parameters passed to tracking functions
 - Parameter type mismatch (string vs number)
 - Parameter name doesn't match GA4 expectations
@@ -851,11 +877,13 @@ logSearch(searchTerm);
 **Current Status:** ⚠️ Basic compliance (no consent banner)
 
 **What's Implemented:**
+
 - ✅ Analytics run client-side only
 - ✅ No PII (personally identifiable information) tracked
 - ✅ IP anonymization available via GA4 settings
 
 **What's Missing:**
+
 - ❌ Cookie consent banner
 - ❌ Privacy policy update
 - ❌ User opt-out mechanism
@@ -881,11 +909,13 @@ useEffect(() => {
 ### Data Retention
 
 **Google Analytics 4:**
+
 - Default: 2 months
 - Configurable: 2-14 months
 - Location: Admin → Data Settings → Data Retention
 
 **Meta Pixel:**
+
 - Default: 180 days
 - Configurable in Events Manager
 
@@ -905,12 +935,14 @@ By default, GA4 anonymizes IPs. To verify:
 ### User Data Protection
 
 **What We Track:**
+
 - ✅ Anonymous session data
 - ✅ Search queries (property addresses)
 - ✅ Property IDs (public records)
 - ✅ Click behavior
 
 **What We Don't Track:**
+
 - ❌ Names or email addresses
 - ❌ Payment information
 - ❌ Authentication tokens
@@ -926,12 +958,12 @@ By default, GA4 anonymizes IPs. To verify:
 
 ```typescript
 // ✅ Good: Use standard GA4 event names
-trackEvent('search', { search_term: query });
-trackEvent('view_item', { item_id: propertyId });
+trackEvent("search", { search_term: query });
+trackEvent("view_item", { item_id: propertyId });
 
 // ❌ Bad: Custom names when standard exists
-trackEvent('user_searched', { query: query });
-trackEvent('looked_at_property', { id: propertyId });
+trackEvent("user_searched", { query: query });
+trackEvent("looked_at_property", { id: propertyId });
 ```
 
 ### Parameter Naming
@@ -949,12 +981,14 @@ trackEvent('looked_at_property', { id: propertyId });
 ### Performance Optimization
 
 **Do:**
+
 - ✅ Load scripts asynchronously
 - ✅ Use `useCallback` for memoization
 - ✅ Batch related events when possible
 - ✅ Avoid tracking in tight loops
 
 **Don't:**
+
 - ❌ Track on every keystroke (use debounce)
 - ❌ Send large payloads (>8KB)
 - ❌ Block rendering waiting for analytics
@@ -963,16 +997,19 @@ trackEvent('looked_at_property', { id: propertyId });
 ### Testing Strategy
 
 **Development:**
+
 1. Verify console logs appear
 2. Check event parameters are correct
 3. Test error tracking with intentional errors
 
 **Staging/Preview:**
+
 1. Verify network requests to analytics platforms
 2. Check GA4 Real-Time dashboard
 3. Use Meta Pixel Helper extension
 
 **Production:**
+
 1. Monitor for first 24 hours after deployment
 2. Verify event counts match expectations
 3. Check for error rate spikes
@@ -1049,11 +1086,11 @@ Three layout components drive traffic to IntegrityStudio.dev with integrated GA4
 
 ### Components
 
-| Component | Location | Visibility | GA4 Event Metadata |
-|-----------|----------|------------|-------------------|
-| **HeaderBadge** | `src/components/layout/HeaderBadge/` | Always visible (hero top-right) | `element_location: header_badge` |
-| **AttributionCard** | `src/components/layout/AttributionCard/` | After first search or error | `destination: integritystudio_services` / `github_repo` |
-| **Footer** | `src/components/layout/Footer/` | Bottom of page | `element_location: footer` |
+| Component           | Location                                 | Visibility                      | GA4 Event Metadata                                      |
+| ------------------- | ---------------------------------------- | ------------------------------- | ------------------------------------------------------- |
+| **HeaderBadge**     | `src/components/layout/HeaderBadge/`     | Always visible (hero top-right) | `element_location: header_badge`                        |
+| **AttributionCard** | `src/components/layout/AttributionCard/` | After first search or error     | `destination: integritystudio_services` / `github_repo` |
+| **Footer**          | `src/components/layout/Footer/`          | Bottom of page                  | `element_location: footer`                              |
 
 ### Event Structure
 
@@ -1061,13 +1098,13 @@ All attribution clicks emit `outbound_click` events:
 
 ```json
 {
-  "category": "conversion",
-  "action": "outbound_click",
-  "label": "[component]_[action]",
-  "metadata": {
-    "element_location": "header_badge | inline_card | footer",
-    "destination": "integritystudio_homepage | integritystudio_services | github"
-  }
+	"category": "conversion",
+	"action": "outbound_click",
+	"label": "[component]_[action]",
+	"metadata": {
+		"element_location": "header_badge | inline_card | footer",
+		"destination": "integritystudio_homepage | integritystudio_services | github"
+	}
 }
 ```
 
@@ -1075,15 +1112,15 @@ All attribution clicks emit `outbound_click` events:
 
 Google Tag Manager (`GTM-NR4GGH5K`) provides additional tracking:
 
-| GTM Event | Trigger |
-|-----------|---------|
-| `generate_lead` | Form submissions |
-| `phone_click` | Phone link clicks |
-| `email_click` | Email link clicks |
-| `cta_click` | CTA button clicks |
-| `outbound_click` | IntegrityStudio link clicks |
-| `conversion` | Thank you page views |
-| `scroll_50` / `scroll_90` | Scroll depth thresholds |
+| GTM Event                 | Trigger                     |
+| ------------------------- | --------------------------- |
+| `generate_lead`           | Form submissions            |
+| `phone_click`             | Phone link clicks           |
+| `email_click`             | Email link clicks           |
+| `cta_click`               | CTA button clicks           |
+| `outbound_click`          | IntegrityStudio link clicks |
+| `conversion`              | Thank you page views        |
+| `scroll_50` / `scroll_90` | Scroll depth thresholds     |
 
 ### Import Paths
 

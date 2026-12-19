@@ -13,8 +13,8 @@ metrics), [`CLAUDE.md`](../CLAUDE.md) (architecture decisions).
 
 ## Term sources, split by whether they read the year gap
 
-`scripts/lib/mine-year-terms.ts` mines properties present for the *source*
-year with no counterpart in the *target* year. Every query it exports shares
+`scripts/lib/mine-year-terms.ts` mines properties present for the _source_
+year with no counterpart in the _target_ year. Every query it exports shares
 this filter, with both years supplied by the caller:
 
 ```
@@ -24,7 +24,7 @@ AND property_id NOT IN (SELECT property_id FROM properties WHERE year = <targetY
 ```
 
 The target year is `TCAD_YEAR` (default 2025); the source year is resolved at
-runtime by `resolveSourceYear()` as the most-populated *other* year in D1. The
+runtime by `resolveSourceYear()` as the most-populated _other_ year in D1. The
 direction therefore reverses on its own each roll season — 2026 seeded 2025's
 backfill, and 2025 seeds 2026's. An empty target year is the normal starting
 state, not a failure: the `NOT IN` matches nothing, so the candidate pool is

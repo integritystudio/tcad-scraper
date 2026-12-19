@@ -445,8 +445,7 @@ async function resolveCityFilter(
 }
 
 type RelaxOutcome =
-	| { mode: "or"; page: FtsPage }
-	| { mode: "too-broad"; matchCount: number };
+	{ mode: "or"; page: FtsPage } | { mode: "too-broad"; matchCount: number };
 
 /**
  * Relax an AND match that returned nothing to OR, without ever handing D1 an
