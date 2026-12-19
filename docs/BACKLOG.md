@@ -41,6 +41,7 @@ Fix: preserve the SQL rank, either by re-sorting after `findMany` against the ra
 "how many unclaimed properties are there in Austin" returned 503 "Database query failed" about 1 request in 7. The main cause was the model writing `{ name: null }` on a required field, which Prisma rejects. 62bf2c8 now falls back to keyword search on that rejection, and the prompt forbids it. One 503 remained in the next 65 requests, and it is not that cause: 25 local runs of the same parser against production D1 all passed. Suspected but unconfirmed: D1 load, since each such request aggregates and groups about 170,000 Austin rows. 85de137 makes `onError` log the wrapped cause, which it did not before. Next step: catch one in `wrangler tail` or Sentry and read the cause. -- `workers/tcad-api/src/controllers/property.ts`, `workers/tcad-api/src/index.ts`
 
 **Done 2026-12-19**: cause confirmed as D1 load. 35 large searches sent back-to-back produced 21 × 503, and `wrangler tail` showed every cause as `D1 DB is overloaded. Too many resources consumed within a 10 second window`, from `findMany`, `count`, `groupBy` and `aggregate` alike. Three changes:
+
 - an answer query now takes its total from the aggregate's `_count` instead of a separate `count()` scan, which removes one full scan;
 - statistics are computed only for page 1, since the client never reads them on later pages, so paging costs 2 scans instead of 5;
 - one retry after 1.5–2 s on that error; a second failure returns 503 with `Retry-After: 5`, and an overload no longer deletes the query's cached filter.
@@ -71,10 +72,14 @@ The fix only relabelled the footer as "N loaded (M total)". Search and the initi
 **Priority**: P4 | **Source**: review of the CODE_REVIEW fixes (2026-12-18)
 Finding 8's fix (`src/styles/layers.css` plus `@layer reset` in `App.css`) changes the padding and margins of every result card, but nothing exercises it. The visual snapshot searches "Oak Street", which returns 0 rows (T20), so no card is captured. Check it once on the live site, and give the visual spec a query that renders cards. -- `e2e/visual.spec.ts`, `src/styles/layers.css`
 
+**Update 2026-12-19**: since T20, "Oak Street" returns 249 rows, so the visual spec now renders cards. Its macOS baseline was captured from the empty "No properties found" state, and CI skips visual specs on Linux (T16). Expect `search results match snapshot` to fail on the next local macOS run. Check the cards by eye, then re-baseline with `--update-snapshots`.
+
 #### T24: GET /api/properties/stats returned an intermittent 500
 
 **Priority**: P4 | **Source**: user report (2026-12-18)
 Not reproduced: 6 calls all returned 200 (7.8 s cold, then about 1 s), `wrangler tail` showed no errors, and no scrape jobs were running. Possibly a cold-start timeout on the `groupBy` queries. 85de137's cause logging makes the next one diagnosable. Caching the response in KV would also remove the cold path. -- `workers/tcad-api/src/controllers/property.ts` (`/stats`)
+
+**Update 2026-12-19**: possibly the same cause as T19. `/stats` aggregates the whole 2025 roll, which counts against D1's 10-second resource window like the search scans do. Check `wrangler tail` for "D1 DB is overloaded" on the next 500.
 
 #### T25: "Worth" is read as assessed value, not appraised value
 
@@ -97,3 +102,19 @@ For "commercial properties in Austin worth over 5 million" the model filtered `a
 ---
 
 **Latest migration**: August 8, 2026 frontend code review and FTS pagination fixes (M36–M43, L19–L21, C8–C9, T13–T15) migrated to [changelog/2026-08-08.md](changelog/2026-08-08.md) — T16 remains open above | Earlier: August 6, 2026 audit and scripts-review items (AUD-01 through AUD-08, D1-01 through D1-03, TC-10 through TC-18, T1, T2, T4–T12) migrated to [changelog/2026-08-06.md](changelog/2026-08-06.md)
+
+#### T27: Page 2 can still re-parse the query if KV has not caught up
+
+**Priority**: P4 | **Source**: T22 implementation (2026-12-19)
+T22 caches each query's parsed filter in KV so every page uses page 1's filter. KV is eventually consistent: a value written at one edge location can take up to 60 s to become readable at another. If page 2 lands at a different location within that window, it misses the cache and asks the AI again, which can produce a different filter. That is the inconsistency the cache exists to prevent. It is rare in practice, because one browser usually reaches the same location. If it shows up, pass the parsed filter's cache key (or a hash of the filter) back to the client in page 1's response and have later pages send it, so they never depend on KV propagation. -- `workers/tcad-api/src/controllers/property.ts`, `src/hooks/usePropertySearch.ts`
+
+#### T28: Abbreviated street filters over-match a little
+
+**Priority**: P5 | **Source**: code review of f48a7f7 (2026-12-19)
+T20 rewrites "Oak Street" to "Oak ST", but a `contains` filter has no word boundary, so "Cedar ST" also matches CEDAR STONE. Measured against whole-word matches:
+
+- 0 extra rows for OAK ST, MAIN ST, PARK RD, RIVER RD and CONGRESS AVE;
+- 1 extra for LAKE DR and HILL DR;
+- 21 extra of 159 for CEDAR ST.
+
+Accepted for now, since before the rewrite these filters matched nothing. The fix is to emit `{ OR: [{ endsWith: "X ST" }, { contains: "X ST " }] }`, but that means rewriting the parent clause, not just the field's operand. -- `workers/tcad-api/src/lib/claude.service.ts` (`ADDRESS_FIELDS` comment)
