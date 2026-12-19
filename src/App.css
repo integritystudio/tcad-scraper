@@ -1,7 +1,3 @@
-/* Declare cascade layers so the reset never beats layered component rules.
- * Unlayered rules (e.g. consumer classNames) still win over both layers. */
-@layer reset, card;
-
 /* CSS Custom Properties - Global design tokens */
 :root {
 	/* Primary brand colors */

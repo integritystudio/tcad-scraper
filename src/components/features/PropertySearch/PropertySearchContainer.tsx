@@ -22,22 +22,22 @@ export const PropertySearchContainer = () => {
 	const [searchQuery, setSearchQuery] = useState("");
 
 	const handleSearch = useCallback(
-		async (query: string): Promise<number | null> => {
+		async (query: string): Promise<{ total: number; hasExplanation: boolean } | null> => {
 			setSearchQuery(query);
 
 			// Track search initiation
 			logSearch(query);
 
-			const count = await search(query);
+			const outcome = await search(query);
 
-			// Log results using the count returned from the completed fetch, not
+			// Log results using the values returned from the completed fetch, not
 			// stale React state — an effect on `results` fires with the new query
 			// but the previous render's results (finding 7 from the code review).
-			if (count !== null) {
-				logSearchResults(query, count, false);
+			if (outcome !== null) {
+				logSearchResults(query, outcome.total, outcome.hasExplanation);
 			}
 
-			return count;
+			return outcome;
 		},
 		[search, logSearch, logSearchResults],
 	);

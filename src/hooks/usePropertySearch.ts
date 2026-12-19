@@ -36,7 +36,7 @@ interface UsePropertySearchReturn {
 	answerType: AnswerType | null;
 	answerState: AnswerBoxState;
 	statistics: AnswerStatistics | undefined;
-	search: (query: string, limit?: number) => Promise<number | null>;
+	search: (query: string, limit?: number) => Promise<{ total: number; hasExplanation: boolean } | null>;
 	clearResults: () => void;
 	initialLoad: boolean;
 }
@@ -61,7 +61,7 @@ export const usePropertySearch = (): UsePropertySearchReturn => {
 	const searchAbortRef = useRef<AbortController | null>(null);
 	const initialLoadAbortRef = useRef<AbortController | null>(null);
 
-	const search = useCallback(async (query: string, limit = 50): Promise<number | null> => {
+	const search = useCallback(async (query: string, limit = 50): Promise<{ total: number; hasExplanation: boolean } | null> => {
 		if (!query.trim()) return null;
 
 		// Cancel initial load and any in-flight search
@@ -134,7 +134,10 @@ export const usePropertySearch = (): UsePropertySearchReturn => {
 				setAnswerState("idle");
 			}
 
-			return data.pagination.total;
+			return {
+				total: data.pagination.total,
+				hasExplanation: Boolean(data.query?.explanation),
+			};
 		} catch (err: unknown) {
 			if (err instanceof DOMException && err.name === "AbortError") return null;
 			setError(getErrorMessage(err, "An error occurred"));

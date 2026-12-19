@@ -8,7 +8,7 @@ const LIVE_SEARCH_DEBOUNCE_MS = 1_500;
 const LIVE_SEARCH_MIN_LENGTH = 3;
 
 interface SearchBoxProps {
-	onSearch: (query: string) => Promise<number | null>;
+	onSearch: (query: string) => Promise<{ total: number; hasExplanation: boolean } | null>;
 	loading?: boolean;
 	placeholder?: string;
 }
@@ -28,9 +28,13 @@ export const SearchBox = ({
 		const trimmed = query.trim();
 		if (trimmed && trimmed !== lastSearchedRef.current) {
 			lastSearchedRef.current = trimmed;
-			const count = await onSearch(trimmed);
-			// On failure (null) clear the ref so the same query can be retried.
-			if (count === null) lastSearchedRef.current = "";
+			const outcome = await onSearch(trimmed);
+			// On genuine failure (null, and no newer search has since taken the ref)
+			// clear the ref so the same query can be retried. If the ref already
+			// belongs to a newer query the abort returned null — don't clear it.
+			if (outcome === null && lastSearchedRef.current === trimmed) {
+				lastSearchedRef.current = "";
+			}
 		}
 	};
 
@@ -51,9 +55,13 @@ export const SearchBox = ({
 			trimmed !== lastSearchedRef.current
 		) {
 			lastSearchedRef.current = trimmed;
-			onSearch(trimmed).then((count) => {
-				// On failure clear the ref so the same query can be retried.
-				if (count === null) lastSearchedRef.current = "";
+			onSearch(trimmed).then((outcome) => {
+				// On genuine failure (and no newer search has taken the ref) clear it
+				// so the same query can be retried. An aborted (superseded) call also
+				// returns null, but by then lastSearchedRef.current is the newer query.
+				if (outcome === null && lastSearchedRef.current === trimmed) {
+					lastSearchedRef.current = "";
+				}
 			});
 		}
 	}, [debouncedQuery, onSearch]);
